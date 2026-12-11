@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  elixir:
+    name: JamixirSDK (format, compile, tests, HexDocs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27.3"
+          elixir-version: "1.18.4"
+
+      - name: Install dependencies
+        run: mix deps.get
+
+      - name: Check formatting
+        run: mix format --check-formatted
+
+      - name: Compile with warnings as errors
+        run: mix compile --warnings-as-errors
+
+      - name: Run BEAM unit & simulator tests
+        run: mix test --exclude e2e
+
+      - name: Build HexDocs with warnings as errors
+        run: mix docs --warnings-as-errors
+
+  jamx_web:
+    name: JamX Phoenix LiveView Showcase
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: showcase/jamx_web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27.3"
+          elixir-version: "1.18.4"
+
+      - name: Install dependencies
+        run: mix deps.get
+
+      - name: Compile with warnings as errors
+        run: mix compile --warnings-as-errors
+
+      - name: Run Phoenix LiveView & REST API tests
+        run: mix test

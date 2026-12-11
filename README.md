@@ -1,0 +1,127 @@
+# jamixir-sdk (`JamixirSDK`)
+
+**The Elixir framework for building Polkadot JAM Services & Authorizers (GP v0.8.1).**
+
+Write JAM services 100% in Elixir with declarative Ecto-inspired `schema`, `enum`, and `storage` blocks, test them instantaneously on the BEAM with ExUnit, and compile them into tiny, deterministic, GP-compliant `.jam` PVM blobs (compatible with **Jamixir**, **PolkaJam**, and any GP v0.8.1 JAM client) using Parity's official Rust SDK (`jam-pvm-common 0.2.0` + `cargo-jam-build 0.2.0`) under the hood — with zero Rust boilerplate.
+
+---
+
+## Quick Example
+
+```elixir
+defmodule HashChainService do
+  use JamixirSDK.Service
+
+  @rounds 1000
+
+  storage do
+    table :hashes, key: :hash32, value: :hash32, prefix: :none
+  end
+
+  @impl true
+  def refine(_ctx, payload) do
+    1..@rounds
+    |> Enum.reduce(payload, fn _round, acc ->
+      Crypto.blake2b_256(acc)
+    end)
+  end
+
+  @impl true
+  def accumulate(_ctx, items) do
+    for {:work_item, item} <- items, {:ok, digest} <- [item.result] do
+      if byte_size(digest) == 32 do
+        Storage.put(:hashes, item.payload_hash, digest)
+        Host.yield_hash(digest)
+      end
+    end
+
+    :ok
+  end
+end
+```
+
+```bash
+mix jam.new my_service              # Scaffold a new JAM service project
+mix test                            # Instant pure-Elixir ExUnit tests (BEAM simulator)
+mix jam.build                       # Compile Elixir -> Rust SDK -> GP v0.8.1 .jam PVM blob
+mix jam.inspect priv/jam/my_service.jam
+```
+
+---
+
+## Features
+
+- **100% Elixir Authoring Experience**
+  - `use JamixirSDK.Service` & `use JamixirSDK.Authorizer`
+  - Ecto-inspired `schema :account do ... end` (generates both Elixir structs & Rust `#[derive(Encode, Decode)]` structs)
+  - Tagged unions `enum :action do ... end` (unit, tuple, and struct variants with identical JAM wire layout)
+  - Typed `storage do singleton ...; table ... end` with automatic namespace prefixes (or `prefix: :none` for raw GP keys)
+  - Rails-style optional `handle_work_item/2` and `handle_transfer/2` handlers (or full low-level `accumulate/2`)
+  - Automatic module attribute inlining (`@rounds 1000`), pipe `|>`, pattern matching, `case`, `cond`, `if`/`unless`, `with`, `for` comprehensions, `Enum.reduce`/`each`/`map`/`filter`/`any?`/`all?`, binary construction & binary pattern matching (`<<0x01, key::binary-size(32)>>`), `defp` helper type inference, and `@spec` support.
+- **Compile-Time GP v0.8.1 Safety Checks**
+  - Rejects non-deterministic/BEAM-only constructs (`spawn`, `IO`, `File`, floats, `receive`, `try`) with clear `JamixirSDK.CompileError` diagnostics and hints.
+  - Enforces JAM execution phase rules (e.g., calling `Storage.put` or `Host.transfer` inside `refine/2`, or `Host.export` inside `accumulate/2`, fails at Elixir compile time!).
+- **Wire-Exact BEAM Simulator (`JamixirSDK.Simulator` + `JamixirSDK.Test`)**
+  - Pure-Elixir GP Appendix C codec (`JamixirSDK.Codec`, 100% wire-compatible with `jam-codec 0.1.2`).
+  - Pure-Elixir RFC 7693 BLAKE2b-256 (`JamixirSDK.Crypto`, matching `blake2b_simd`).
+  - Full `refine`, `accumulate`, `submit` (end-to-end refine→accumulate), `send_transfer`, and `authorize` simulation in ExUnit.
+- **Official Parity Rust SDK Backend (`GP v0.8.1`)**
+  - Transpiles to clean, `#![no_std]` Rust using `jam-pvm-common 0.2.0`, `jam-types 0.2.0`, `jam-codec 0.1.2`, and `polkavm-derive 0.38.0`.
+  - Compiles & links into standard GP v0.8.1 Appendix A.42 `.jam` blobs via `cargo-jam-build 0.2.0` + `polkavm-linker 0.38.0` (`TargetInstructionSet::JamV1`) in a shared Cargo workspace (`_build/jam/`) so rebuilds take ~1–3 seconds!
+
+---
+
+## Included Examples
+
+All 8 examples compile to GP v0.8.1 `.jam` blobs via `mix jam.build` and have been verified bit-for-bit on Jamixir's real GP v0.8.1 PolkaVM:
+
+- [`examples/jamx_service.ex`](examples/jamx_service.ex) — Full non-custodial exchange (`JamX`) in pure Elixir: Ed25519 verification in `refine`, uniform-price batch auctions, issuer tokens with attestor caps & opt-in, Pix/BTC conditional escrow deals, guardian freeze & daily limits, timelocked upgrades
+- [`examples/amm_pool_service.ex`](examples/amm_pool_service.ex) — Constant-product AMM (`x * y = k`, 0.30% fee, 128-bit `Math.isqrt/1` LP shares)
+- [`examples/dao_governance_service.ex`](examples/dao_governance_service.ex) — Weighted voting DAO with quorum, deadlines, and real cross-service treasury `Host.transfer/4`
+- [`examples/escrow_service.ex`](examples/escrow_service.ex) — Signed-arbiter Ed25519 milestone escrow with timeout refunds and `DeferredTransfer` payouts
+- [`examples/hash_chain_service.ex`](examples/hash_chain_service.ex) — GP v0.8.1 `hash_chain` (1000× BLAKE2b-256 + raw storage + yield)
+- [`examples/counter_service.ex`](examples/counter_service.ex) — Stateful counter with `enum` actions, `handle_work_item/2`, and `handle_transfer/2`
+- [`examples/token_service.ex`](examples/token_service.ex) — Fungible token ledger with `schema :account`, `enum :action`, `defp` helpers, `with` chains, and overflow-checked math
+- [`examples/allow_list_authorizer.ex`](examples/allow_list_authorizer.ex) — JAM authorizer using binary pattern matching, `Host.auth_token/0`, `Host.auth_config/0`, and `Host.reject/1`
+
+## Documentation & Full-Stack Showcase
+
+- [End-to-End Tutorial (`docs/TUTORIAL.md`)](docs/TUTORIAL.md) — Create a service, test on the BEAM, compile `.jam`, launch a 6-node Jamixir testnet with `jamboree`, deploy via `mix jam.deploy`, build & submit Work Packages, and connect Phoenix LiveView
+- [Host Calls Reference (`docs/HOST_CALLS.md`)](docs/HOST_CALLS.md) — Complete GP v0.8.1 catalog of every `JamixirSDK.Host` and `JamixirSDK.Storage` call, phase legality matrix, and practical patterns
+- [Decentralized System Architecture (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — Mermaid diagrams of all components, execution lifecycle, security model, and main actors
+- **HexDocs:** Run `mix docs` and open `doc/index.html` for searchable API documentation of every module, host call, Mix task, and guide
+- **Full-Stack Phoenix LiveView App:** `showcase/jamx_web` ([README](https://github.com/jamixir/jamixir-sdk/tree/main/showcase/jamx_web)) — Consumer-friendly live web UI for `JamX` supporting both live JAM JIP-2 RPC and an embedded sandbox mode
+
+---
+
+## Requirements
+
+- Elixir `~> 1.17` (tested on Elixir 1.19 / OTP 28)
+- Rust toolchain with `rust-src` component (`rustup component add rust-src`)
+
+## CLI Tasks
+
+| Command | Description |
+|---|---|
+| `mix jam.new my_service` | Scaffold a standalone Elixir JAM service project (`--authorizer` for authorizers) |
+| `mix jam.build [Module]` | Compile Elixir services/authorizers to `priv/jam/*.jam` (`--emit-rust`, `--logging`, `--out-dir`) |
+| `mix jam.inspect path.jam` | Decode GP v0.8.1 metadata, memory layout, jump table, and BLAKE2b-256 code hash |
+| `mix jam.deploy Module` | Build (if needed) and deploy a service directly over JIP-2 JSON-RPC (100% pure Elixir) |
+| `mix test` | Run ExUnit tests (use `mix test.unit` for fast BEAM-only tests, `mix test.e2e` for full Rust/PVM builds) |
+
+## Deploying a Compiled Blob (Pure Elixir — Zero External CLI)
+
+```bash
+# Deploy directly to a running Jamixir / PolkaJam node via JIP-2 JSON-RPC:
+mix jam.deploy HashChainService --rpc http://127.0.0.1:19800/rpc --amount 1000000000
+mix jam.deploy priv/jam/jam_x_service.jam --rpc http://127.0.0.1:19800/rpc --core 0
+```
+
+Or programmatically from Elixir:
+
+```elixir
+client = JamixirSDK.RPC.new("http://127.0.0.1:19800/rpc")
+{:ok, %{service_id: id}} = JamixirSDK.deploy(client, "priv/jam/jam_x_service.jam", amount: 1_000_000)
+{:ok, _} = JamixirSDK.transfer(client, id, 500_000)
+{:ok, _} = JamixirSDK.submit_item(client, id, payload)
+```

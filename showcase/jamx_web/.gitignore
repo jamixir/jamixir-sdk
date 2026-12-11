@@ -1,0 +1,6 @@
+/_build/
+/deps/
+/.elixir_ls/
+/priv/jam/*.polkavm
+/priv/jam/*.hash
+erl_crash.dump

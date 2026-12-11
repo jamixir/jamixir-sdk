@@ -1,0 +1,14 @@
+/_build/
+/deps/
+/doc/
+/priv/jam/
+/native/jam_builder/target/
+/showcase/jamx_web/_build/
+/showcase/jamx_web/deps/
+/showcase/jamx_web/priv/jam/
+/showcase/jamx_web/.tool-versions
+mix.lock
+.tool-versions
+*.ez
+erl_crash.dump
+.elixir_ls/
