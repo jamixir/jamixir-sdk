@@ -18,7 +18,7 @@ defmodule JamixirSDK.WorkPackage do
     defstruct service: 0,
               code_hash: <<0::256>>,
               refine_gas_limit: 50_000_000,
-              accumulate_gas_limit: 10_000_000,
+              accumulate_gas_limit: 5_000_000,
               export_count: 0,
               payload: <<>>,
               import_segments: [],
@@ -176,7 +176,7 @@ defmodule JamixirSDK.WorkPackage do
             service: service_id,
             code_hash: code_hash,
             refine_gas_limit: Keyword.get(opts, :refine_gas, 50_000_000),
-            accumulate_gas_limit: Keyword.get(opts, :accumulate_gas, 10_000_000),
+            accumulate_gas_limit: Keyword.get(opts, :accumulate_gas, 5_000_000),
             payload: payload
           }
         ]

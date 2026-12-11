@@ -18,14 +18,15 @@ defmodule Mix.Tasks.Jam.New do
     {opts, positional, _invalid} =
       OptionParser.parse(argv, strict: [path: :string, authorizer: :boolean])
 
-    app_name =
+    raw_name =
       case positional do
-        [name] -> Macro.underscore(name)
-        _ -> Mix.raise("Usage: mix jam.new <service_name> [--path DIR] [--authorizer]")
+        [name] -> name
+        _ -> Mix.raise("Usage: mix jam.new <service_name_or_path> [--path DIR] [--authorizer]")
       end
 
+    target_dir = Keyword.get(opts, :path, raw_name) |> Path.expand()
+    app_name = raw_name |> Path.basename() |> Macro.underscore()
     mod_name = Macro.camelize(app_name)
-    target_dir = Keyword.get(opts, :path, app_name) |> Path.expand()
     sdk_path = Path.expand("../../..", __DIR__)
     authorizer? = Keyword.get(opts, :authorizer, false)
 

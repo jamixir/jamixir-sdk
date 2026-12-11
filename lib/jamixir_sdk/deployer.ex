@@ -39,7 +39,7 @@ defmodule JamixirSDK.Deployer do
   - `:id` — optional specific service ID `< 65536` (default `nil`)
   - `:register` — optional registry name for the Bootstrap service (default `nil`)
   - `:refine_gas` — refine gas limit for the Bootstrap work item (default `50_000_000`)
-  - `:accumulate_gas` — accumulate gas limit for the Bootstrap work item (default `50_000_000`)
+  - `:accumulate_gas` — accumulate gas limit for the Bootstrap work item (default `5_000_000`)
   - `:wait` — wait for accumulation + submit preimage + wait for availability (default `true`)
   - `:wait_preimage` — wait for `serviceRequest` confirmation after `submitPreimage` (default `true`)
   - `:poll_interval_ms` — polling interval in milliseconds (default `1_000`)
@@ -91,7 +91,7 @@ defmodule JamixirSDK.Deployer do
                auth_code_hash: auth_hash,
                payload: payload,
                refine_gas: Keyword.get(opts, :refine_gas, 50_000_000),
-               accumulate_gas: Keyword.get(opts, :accumulate_gas, 50_000_000)
+               accumulate_gas: Keyword.get(opts, :accumulate_gas, 5_000_000)
              ) do
         wp_hash_hex = Base.encode16(wp_hash, case: :lower)
         progress.("WorkPackage 0x#{wp_hash_hex} submitted at slot #{submit_slot}.")
@@ -177,7 +177,7 @@ defmodule JamixirSDK.Deployer do
       auth_config: Keyword.get(opts, :auth_config, <<>>),
       payload: payload,
       refine_gas: Keyword.get(opts, :refine_gas, 50_000_000),
-      accumulate_gas: Keyword.get(opts, :accumulate_gas, 10_000_000)
+      accumulate_gas: Keyword.get(opts, :accumulate_gas, 5_000_000)
     )
   end
 
@@ -207,7 +207,7 @@ defmodule JamixirSDK.Deployer do
       auth_code_hash: Keyword.get(opts, :auth_code_hash, Bootstrap.null_authorizer_code_hash()),
       payload: payload,
       refine_gas: Keyword.get(opts, :refine_gas, 50_000_000),
-      accumulate_gas: Keyword.get(opts, :accumulate_gas, 50_000_000)
+      accumulate_gas: Keyword.get(opts, :accumulate_gas, 5_000_000)
     )
   end
 
