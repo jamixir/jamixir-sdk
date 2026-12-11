@@ -84,7 +84,7 @@ defmodule JamixirSDK.Compiler.CrateWriter do
     name = #{inspect(ir.crate_name)}
     version = #{inspect(ir.version || "0.1.0")}
     edition = "2024"
-    license = #{inspect(ir.license || "Apache-2.0")}
+    license = #{inspect(ir.license || "AGPL-3.0-or-later")}
     authors = [#{authors_toml}]
 
     [lib]

@@ -168,7 +168,7 @@ JAM Program Blob (GP v0.8.1 Appendix A.42)
 File:             priv/jam/jam_x_service.jam
 Total size:       96976 bytes (94.7 KiB)
 Code hash:        0x5159e89491e7debf500bf72805ed23dfafe3a91b2ca08703dde428b57c26bd1e
-Metadata:         JamXService v0.1.0 (Apache-2.0) by JamixirSDK (42 bytes)
+Metadata:         JamXService v0.1.0 (AGPL-3.0-or-later) by JamixirSDK (49 bytes)
 RO data:          1168 bytes
 RW data:          12 bytes
 Zero pages:       2 (8192 bytes)

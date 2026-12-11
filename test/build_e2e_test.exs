@@ -53,7 +53,7 @@ defmodule JamixirSDK.BuildE2ETest do
       assert inspected.pvm_instructions_bytes > 0
       assert length(inspected.jump_table) >= expected_exports
       assert inspected.metadata.name == mod.__jam_ir__().name
-      assert inspected.metadata.license == "Apache-2.0"
+      assert inspected.metadata.license == "AGPL-3.0-or-later"
 
       # Verify .hash file matches BLAKE2b-256 of .jam bytes
       jam_bytes = File.read!(result.jam_path)

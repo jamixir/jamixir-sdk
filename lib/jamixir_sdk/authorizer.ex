@@ -122,7 +122,7 @@ defmodule JamixirSDK.Authorizer do
       kind: :authorizer,
       file: env.file,
       version: Keyword.get(opts, :version, "0.1.0"),
-      license: Keyword.get(opts, :license, "Apache-2.0"),
+      license: Keyword.get(opts, :license, "AGPL-3.0-or-later"),
       authors: Keyword.get(opts, :authors, ["JamixirSDK"]),
       schemas: schemas,
       enums: enums,

@@ -25,7 +25,7 @@ defmodule JamixirSDK.MixProject do
 
   defp package do
     [
-      licenses: ["Apache-2.0"],
+      licenses: ["AGPL-3.0-or-later"],
       links: %{"GitHub" => @source_url},
       files:
         ~w(lib native/jam_builder/Cargo.toml native/jam_builder/Cargo.lock native/jam_builder/src docs mix.exs README.md LICENSE)
@@ -56,7 +56,8 @@ defmodule JamixirSDK.MixProject do
         "README.md": [title: "Overview"],
         "docs/TUTORIAL.md": [title: "End-to-End Tutorial"],
         "docs/HOST_CALLS.md": [title: "Host Calls Reference"],
-        "docs/ARCHITECTURE.md": [title: "System Architecture"]
+        "docs/ARCHITECTURE.md": [title: "System Architecture"],
+        LICENSE: [title: "License"]
       ],
       groups_for_extras: [
         Guides: ["docs/TUTORIAL.md", "docs/HOST_CALLS.md", "docs/ARCHITECTURE.md"]

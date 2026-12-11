@@ -125,3 +125,9 @@ client = JamixirSDK.RPC.new("http://127.0.0.1:19800/rpc")
 {:ok, _} = JamixirSDK.transfer(client, id, 500_000)
 {:ok, _} = JamixirSDK.submit_item(client, id, payload)
 ```
+
+---
+
+## License
+
+Licensed under the **GNU Affero General Public License v3.0** (`AGPL-3.0-or-later`). See [LICENSE](LICENSE) for full terms.

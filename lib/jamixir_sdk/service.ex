@@ -39,7 +39,7 @@ defmodule JamixirSDK.Service do
 
   - `name:` — human-readable metadata name baked into the `.jam` blob (defaults to module basename)
   - `version:` — semver string for blob metadata (default `"0.1.0"`)
-  - `license:` — SPDX license for blob metadata (default `"Apache-2.0"`)
+  - `license:` — SPDX license for blob metadata (default `"AGPL-3.0-or-later"`)
   - `authors:` — list of author strings for blob metadata (default `["JamixirSDK"]`)
   """
 
@@ -239,7 +239,7 @@ defmodule JamixirSDK.Service do
       kind: :service,
       file: env.file,
       version: Keyword.get(opts, :version, "0.1.0"),
-      license: Keyword.get(opts, :license, "Apache-2.0"),
+      license: Keyword.get(opts, :license, "AGPL-3.0-or-later"),
       authors: Keyword.get(opts, :authors, ["JamixirSDK"]),
       schemas: schemas,
       enums: enums,
