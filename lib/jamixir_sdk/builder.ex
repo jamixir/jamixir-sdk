@@ -13,13 +13,14 @@ defmodule JamixirSDK.Builder do
   """
   @spec prepare_workspace([module()], keyword()) :: :ok
   def prepare_workspace(modules, opts \\ []) when is_list(modules) do
-    work_dir = Path.expand(Keyword.get(opts, :work_dir, "_build/jam"))
+    gp = Keyword.get(opts, :gp, "0.8.1")
+    work_dir = Path.expand(Keyword.get(opts, :work_dir, default_work_dir(gp)))
 
     Enum.each(modules, fn mod ->
       if jam_module?(mod) do
         ir = mod.__jam_ir__()
         Validator.validate!(ir)
-        {:ok, _} = CrateWriter.write_crate(ir, work_dir)
+        {:ok, _} = CrateWriter.write_crate(ir, work_dir, gp: gp)
       end
     end)
 
@@ -30,8 +31,9 @@ defmodule JamixirSDK.Builder do
   Compiles a single `JamixirSDK.Service` or `JamixirSDK.Authorizer` module to a `.jam` PVM blob.
 
   ## Options
-  - `:out_dir` — directory where `<crate_name>.jam`, `.polkavm`, and `.hash` are written (default `"priv/jam"`)
-  - `:work_dir` — directory for generated Rust crates & shared Cargo target cache (default `"_build/jam"`)
+  - `:gp` — Gray Paper target version: `"0.8.1"` (default, Jamixir / PolkaJam 0.2.0) or `"0.8.0"` (PolkaJam 0.1.29 / Parity public JAM Toaster)
+  - `:out_dir` — directory where `<crate_name>.jam`, `.polkavm`, and `.hash` are written (default `"priv/jam"` for 0.8.1, `"priv/jam_gp080"` for 0.8.0)
+  - `:work_dir` — directory for generated Rust crates & shared Cargo target cache (default `"_build/jam"` for 0.8.1, `"_build/jam_gp080"` for 0.8.0)
   - `:logging` — enable `jam-pvm-common/logging` feature (default `false`)
   - `:profile` — Cargo profile (default `"production"`)
   """
@@ -45,11 +47,12 @@ defmodule JamixirSDK.Builder do
     ir = module.__jam_ir__()
     Validator.validate!(ir)
 
-    work_dir = Path.expand(Keyword.get(opts, :work_dir, "_build/jam"))
-    out_dir = Path.expand(Keyword.get(opts, :out_dir, "priv/jam"))
+    gp = Keyword.get(opts, :gp, "0.8.1")
+    work_dir = Path.expand(Keyword.get(opts, :work_dir, default_work_dir(gp)))
+    out_dir = Path.expand(Keyword.get(opts, :out_dir, default_out_dir(gp)))
     target_dir = Path.join(work_dir, "target")
 
-    {:ok, written} = CrateWriter.write_crate(ir, work_dir)
+    {:ok, written} = CrateWriter.write_crate(ir, work_dir, gp: gp)
 
     with {:ok, builder_bin} <- ensure_builder_binary(),
          {:ok, build_json} <-
@@ -61,6 +64,7 @@ defmodule JamixirSDK.Builder do
          name: ir.name,
          crate_name: ir.crate_name,
          kind: ir.kind,
+         gp: gp,
          jam_path: build_json["jam_path"],
          polkavm_path: build_json["polkavm_path"],
          hash_path: build_json["hash_path"],
@@ -77,12 +81,18 @@ defmodule JamixirSDK.Builder do
   @doc """
   Generates the Rust `src/lib.rs` source string for `module` without running Cargo.
   """
-  @spec emit_rust(module()) :: String.t()
-  def emit_rust(module) when is_atom(module) do
+  @spec emit_rust(module(), keyword()) :: String.t()
+  def emit_rust(module, opts \\ []) when is_atom(module) do
     ir = module.__jam_ir__()
     Validator.validate!(ir)
-    RustCodegen.generate(ir)
+    RustCodegen.generate(ir, opts)
   end
+
+  defp default_work_dir("0.8.0"), do: "_build/jam_gp080"
+  defp default_work_dir(_), do: "_build/jam"
+
+  defp default_out_dir("0.8.0"), do: "priv/jam_gp080"
+  defp default_out_dir(_), do: "priv/jam"
 
   @doc """
   Discovers all loaded or compiled modules in the current Mix project that use

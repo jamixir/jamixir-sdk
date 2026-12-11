@@ -10,6 +10,7 @@ defmodule Mix.Tasks.Jam.Build do
 
       mix jam.build                         # Build all discovered services & authorizers
       mix jam.build HashChainService        # Build a specific module
+      mix jam.build --gp 0.8.0              # Target GP v0.8.0 (e.g. Parity public JAM Toaster)
       mix jam.build --out-dir blobs         # Custom output directory (default: priv/jam)
       mix jam.build --emit-rust             # Print generated Rust source without compiling PVM
       mix jam.build --logging               # Enable PVM host-call logging feature
@@ -26,6 +27,7 @@ defmodule Mix.Tasks.Jam.Build do
     {opts, positional, _invalid} =
       OptionParser.parse(argv,
         strict: [
+          gp: :string,
           out_dir: :string,
           work_dir: :string,
           emit_rust: :boolean,
@@ -34,6 +36,7 @@ defmodule Mix.Tasks.Jam.Build do
         ]
       )
 
+    gp = Keyword.get(opts, :gp, "0.8.1")
     modules = resolve_modules(positional)
 
     if modules == [] do
@@ -47,14 +50,14 @@ defmodule Mix.Tasks.Jam.Build do
 
     if Keyword.get(opts, :emit_rust, false) do
       Enum.each(modules, fn mod ->
-        Mix.shell().info("=== Generated Rust for #{inspect(mod)} ===")
-        Mix.shell().info(Builder.emit_rust(mod))
+        Mix.shell().info("=== Generated Rust for #{inspect(mod)} (GP v#{gp}) ===")
+        Mix.shell().info(Builder.emit_rust(mod, gp: gp))
       end)
     else
-      build_opts = Keyword.take(opts, [:out_dir, :work_dir, :logging, :profile])
+      build_opts = Keyword.take(opts, [:gp, :out_dir, :work_dir, :logging, :profile])
       Builder.prepare_workspace(modules, build_opts)
 
-      Mix.shell().info("Building #{length(modules)} JAM PVM module(s) (GP v0.8.1)...\n")
+      Mix.shell().info("Building #{length(modules)} JAM PVM module(s) (GP v#{gp})...\n")
 
       results =
         Enum.map(modules, fn mod ->

@@ -2,11 +2,15 @@
 /deps/
 /doc/
 /priv/jam/
+/priv/jam_gp080/
 /native/jam_builder/target/
 /showcase/jamx_web/_build/
 /showcase/jamx_web/deps/
 /showcase/jamx_web/priv/jam/
 /showcase/jamx_web/.tool-versions
+/showcase/jam_showcase/_build/
+/showcase/jam_showcase/deps/
+/showcase/jam_showcase/.tool-versions
 mix.lock
 .tool-versions
 *.ez

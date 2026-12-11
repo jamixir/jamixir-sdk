@@ -157,6 +157,9 @@ defmodule JamixirSDK.DeployerTest do
         "bestBlock" ->
           %{"header_hash" => Base.encode64(cfg.header_hash), "slot" => 100}
 
+        "finalizedBlock" ->
+          %{"header_hash" => Base.encode64(cfg.header_hash), "slot" => 99}
+
         "stateRoot" ->
           Base.encode64(cfg.state_root)
 
@@ -222,6 +225,29 @@ defmodule JamixirSDK.DeployerTest do
 
       _ ->
         acc
+    end
+  end
+
+  describe "Gray Paper v0.8.0 target codegen (--gp 0.8.0)" do
+    test "emits jam-pvm-common 0.1.29 dependencies and GP 0.8.0 transfer/zombify/eject shims" do
+      ir = JamixirSDK.Examples.CounterService.__jam_ir__()
+
+      tmp_dir =
+        Path.join(System.tmp_dir!(), "jam_gp080_test_#{System.unique_integer([:positive])}")
+
+      try do
+        {:ok, written} = JamixirSDK.Compiler.CrateWriter.write_crate(ir, tmp_dir, gp: "0.8.0")
+        cargo = File.read!(written.manifest_path)
+
+        assert cargo =~ ~s|jam-pvm-common = { version = "0.1.29"|
+        assert cargo =~ ~s|jam-types = { version = "0.1.29"|
+        assert cargo =~ ~s|polkavm-derive = { version = "0.37.0"|
+        assert cargo =~ ~s|package = "jam-codec", version = "0.1.1"|
+        assert written.rust_source =~ "GP v0.8.0"
+        assert written.rust_source =~ "to_supervisor: false"
+      after
+        File.rm_rf!(tmp_dir)
+      end
     end
   end
 end

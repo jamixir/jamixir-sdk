@@ -90,7 +90,9 @@ All 8 examples compile to GP v0.8.1 `.jam` blobs via `mix jam.build` and have be
 - [Host Calls Reference (`docs/HOST_CALLS.md`)](docs/HOST_CALLS.md) — Complete GP v0.8.1 catalog of every `JamixirSDK.Host` and `JamixirSDK.Storage` call, phase legality matrix, and practical patterns
 - [Decentralized System Architecture (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md) — Mermaid diagrams of all components, execution lifecycle, security model, and main actors
 - **HexDocs:** Run `mix docs` and open `doc/index.html` for searchable API documentation of every module, host call, Mix task, and guide
-- **Full-Stack Phoenix LiveView App:** `showcase/jamx_web` ([README](https://github.com/jamixir/jamixir-sdk/tree/main/showcase/jamx_web)) — Consumer-friendly live web UI for `JamX` supporting both live JAM JIP-2 RPC and an embedded sandbox mode
+- **Full-Stack Phoenix LiveView Apps:**
+  - `showcase/jam_showcase` ([README](https://github.com/jamixir/jamixir-sdk/tree/main/showcase/jam_showcase)) — Multi-service live dashboard showcasing all 7 Elixir services on-chain + real-time Parity 10-core Public JAM Toaster telemetry
+  - `showcase/jamx_web` ([README](https://github.com/jamixir/jamixir-sdk/tree/main/showcase/jamx_web)) — Consumer-friendly live web UI for `JamX` supporting both live JAM JIP-2 RPC and an embedded sandbox mode
 
 ---
 
@@ -104,7 +106,7 @@ All 8 examples compile to GP v0.8.1 `.jam` blobs via `mix jam.build` and have be
 | Command | Description |
 |---|---|
 | `mix jam.new my_service` | Scaffold a standalone Elixir JAM service project (`--authorizer` for authorizers) |
-| `mix jam.build [Module]` | Compile Elixir services/authorizers to `priv/jam/*.jam` (`--emit-rust`, `--logging`, `--out-dir`) |
+| `mix jam.build [Module]` | Compile Elixir services/authorizers to `priv/jam/*.jam` (`--gp 0.8.1\|0.8.0`, `--emit-rust`, `--logging`, `--out-dir`) |
 | `mix jam.inspect path.jam` | Decode GP v0.8.1 metadata, memory layout, jump table, and BLAKE2b-256 code hash |
 | `mix jam.deploy Module` | Build (if needed) and deploy a service directly over JIP-2 JSON-RPC (100% pure Elixir) |
 | `mix test` | Run ExUnit tests (use `mix test.unit` for fast BEAM-only tests, `mix test.e2e` for full Rust/PVM builds) |

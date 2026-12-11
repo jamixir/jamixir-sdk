@@ -15,17 +15,22 @@ defmodule JamixirSDK.Compiler.CrateWriter do
   Generates the Rust crate for `ir` inside `<work_dir>/crates/<crate_name>` and
   maintains the shared workspace manifest `<work_dir>/Cargo.toml`.
 
+  ## Options
+  - `:gp` — Gray Paper target version: `"0.8.1"` (default, `jam-pvm-common 0.2.0`) or
+    `"0.8.0"` (`jam-pvm-common 0.1.29`, e.g. Parity public JAM Toaster testnet).
+
   Returns `{:ok, %{workspace_manifest: path, crate_dir: path, manifest_path: path, lib_rs_path: path, rust_source: src}}`.
   """
-  @spec write_crate(ModuleIR.t(), String.t()) :: {:ok, map()}
-  def write_crate(%ModuleIR{} = ir, work_dir) do
+  @spec write_crate(ModuleIR.t(), String.t(), keyword()) :: {:ok, map()}
+  def write_crate(%ModuleIR{} = ir, work_dir, opts \\ []) do
+    gp = Keyword.get(opts, :gp, "0.8.1")
     crates_root = Path.join(work_dir, "crates")
     crate_dir = Path.join(crates_root, ir.crate_name)
     src_dir = Path.join(crate_dir, "src")
     File.mkdir_p!(src_dir)
 
-    cargo_toml = render_cargo_toml(ir)
-    rust_source = RustCodegen.generate(ir)
+    cargo_toml = render_cargo_toml(ir, gp)
+    rust_source = RustCodegen.generate(ir, gp: gp)
 
     manifest_path = Path.join(crate_dir, "Cargo.toml")
     lib_rs_path = Path.join(src_dir, "lib.rs")
@@ -60,10 +65,23 @@ defmodule JamixirSDK.Compiler.CrateWriter do
     """
   end
 
-  defp render_cargo_toml(%ModuleIR{} = ir) do
+  defp render_cargo_toml(%ModuleIR{} = ir, gp) do
     jam_type = if ir.kind == :service, do: "service", else: "authorizer"
     pvm_feature = jam_type
     authors_toml = Enum.map_join(ir.authors || ["JamixirSDK"], ", ", &inspect/1)
+
+    {pvm_ver, types_ver, derive_ver, codec_ver} =
+      case gp do
+        "0.8.0" ->
+          {"0.1.29", "0.1.29", "0.37.0", "0.1.1"}
+
+        "0.8.1" ->
+          {"0.2.0", "0.2.0", "0.38.0", "0.1.2"}
+
+        other ->
+          raise ArgumentError,
+                "Unsupported Gray Paper target #{inspect(other)}. Expected \"0.8.1\" or \"0.8.0\"."
+      end
 
     extra_deps =
       [
@@ -100,10 +118,10 @@ defmodule JamixirSDK.Compiler.CrateWriter do
     name = #{inspect(ir.name)}
 
     [dependencies]
-    jam-pvm-common = { version = "0.2.0", default-features = false, features = [#{inspect(pvm_feature)}] }
-    jam-types = { version = "0.2.0", default-features = false }
-    polkavm-derive = { version = "0.38.0", default-features = false }
-    codec = { package = "jam-codec", version = "0.1.2", default-features = false, features = ["derive"] }
+    jam-pvm-common = { version = #{inspect(pvm_ver)}, default-features = false, features = [#{inspect(pvm_feature)}] }
+    jam-types = { version = #{inspect(types_ver)}, default-features = false }
+    polkavm-derive = { version = #{inspect(derive_ver)}, default-features = false }
+    codec = { package = "jam-codec", version = #{inspect(codec_ver)}, default-features = false, features = ["derive"] }
     blake2b_simd = { version = "1.0.2", default-features = false }#{extra_block}
     """
   end

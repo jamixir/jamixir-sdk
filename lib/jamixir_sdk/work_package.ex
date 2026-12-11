@@ -156,6 +156,9 @@ defmodule JamixirSDK.WorkPackage do
          {:ok, state_root} when is_binary(state_root) <- RPC.state_root(client, anchor),
          {:ok, beefy_root} <- RPC.beefy_root(client, anchor),
          {:ok, code_hash} <- resolve_code_hash(client, anchor, service_id, opts[:code_hash]) do
+      {lookup_anchor, lookup_slot, lookup_state_root} =
+        resolve_lookup_anchor(client, anchor, slot, state_root)
+
       wp = %__MODULE__{
         service: Keyword.get(opts, :auth_code_host, 0),
         authorization_code_hash: auth_code_hash,
@@ -166,9 +169,9 @@ defmodule JamixirSDK.WorkPackage do
           anchor_timeslot: slot,
           state_root: state_root,
           beefy_root: beefy_root || Bytes.zero_hash(),
-          lookup_anchor: anchor,
-          timeslot: slot,
-          lookup_anchor_state_root: state_root,
+          lookup_anchor: lookup_anchor,
+          timeslot: lookup_slot,
+          lookup_anchor_state_root: lookup_state_root,
           prerequisites: []
         },
         work_items: [
@@ -213,6 +216,17 @@ defmodule JamixirSDK.WorkPackage do
 
     "jamixir builder submit --rpc #{rpc} --node #{node} --core #{core} --service #{service} " <>
       "--auth-code-host #{auth_host} --auth-code-hash #{auth_hash} --payload #{payload_hex}"
+  end
+
+  defp resolve_lookup_anchor(client, fallback_anchor, fallback_slot, fallback_state_root) do
+    with {:ok, %{header_hash: fin_hash, slot: fin_slot}} when is_binary(fin_hash) <-
+           RPC.finalized_block(client),
+         {:ok, fin_state_root} when is_binary(fin_state_root) <-
+           RPC.state_root(client, fin_hash) do
+      {fin_hash, fin_slot, fin_state_root}
+    else
+      _ -> {fallback_anchor, fallback_slot, fallback_state_root}
+    end
   end
 
   defp resolve_code_hash(_client, _anchor, _sid, hash)
