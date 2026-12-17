@@ -135,6 +135,7 @@ defmodule JamixirSDK.Authorizer do
     }
 
     JamixirSDK.Compiler.Validator.validate!(ir)
+    JamixirSDK.Compiler.RustCodegen.generate(ir)
 
     registry = %{schemas: schemas, enums: enums}
     escaped_ir = Macro.escape(ir)

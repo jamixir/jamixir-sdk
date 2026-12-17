@@ -153,3 +153,11 @@ client = JamixirSDK.RPC.new("http://127.0.0.1:19800/rpc")
 ## License
 
 Licensed under the **GNU Affero General Public License v3.0** (`AGPL-3.0-or-later`). See [LICENSE](LICENSE) for full terms.
+
+## Failures inside services
+
+`raise/1` and `exit/1` abort the invocation. The simulator preserves the reason.
+The generated Rust uses a panic with the supplied message. Production builds can
+strip that message during optimization. The PVM has no stack unwinding, so
+`try`, `rescue`, `throw` and `catch` are rejected at compile time. Use
+`{:ok, value}` and `{:error, reason}` with `with` or `case` for recoverable errors.

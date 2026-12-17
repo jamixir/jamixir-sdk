@@ -91,6 +91,7 @@ defmodule JamixirSDK.Compiler.TypeSystem do
       :usize -> "usize"
       :bool -> "bool"
       :unit -> "()"
+      :atom -> "&'static [u8]"
       :bytes -> "Vec<u8>"
       :hash32 -> "[u8; 32]"
       :sig64 -> "[u8; 64]"

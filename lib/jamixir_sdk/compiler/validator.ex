@@ -33,7 +33,7 @@ defmodule JamixirSDK.Compiler.Validator do
     GenServer => "OTP `GenServer` is not available in JAM PVM.",
     Task => "OTP `Task` is not available in JAM PVM.",
     Registry => "OTP `Registry` is not available in JAM PVM.",
-    ETS => "ETS tables are not available in JAM PVM. Use `Storage`.",
+    :ets => "ETS tables are not available in JAM PVM. Use `Storage`.",
     DateTime => "Wall-clock time is non-deterministic in JAM PVM. Use `ctx.slot` instead.",
     NaiveDateTime => "Wall-clock time is non-deterministic in JAM PVM. Use `ctx.slot` instead."
   }
@@ -77,10 +77,10 @@ defmodule JamixirSDK.Compiler.Validator do
     Enum.each(ir.functions, fn %FunctionSpec{} = func ->
       phase = function_phase(ir.kind, func.name)
 
-      Enum.each(func.clauses, fn %ClauseSpec{args: args, guards: guards, body: body} ->
-        Enum.each(args, &validate_ast!(&1, ir, phase, func.file))
-        Enum.each(guards, &validate_ast!(&1, ir, phase, func.file))
-        validate_ast!(body, ir, phase, func.file)
+      Enum.each(func.clauses, fn %ClauseSpec{args: args, guards: guards, body: body, line: line} ->
+        Enum.each(args, &validate_ast!(&1, ir, phase, func.file, line))
+        Enum.each(guards, &validate_ast!(&1, ir, phase, func.file, line))
+        validate_ast!(body, ir, phase, func.file, line)
       end)
     end)
 
@@ -173,12 +173,20 @@ defmodule JamixirSDK.Compiler.Validator do
   defp function_phase(:authorizer, _), do: :authorize
   defp function_phase(:service, _), do: :helper
 
-  defp validate_ast!(ast, ir, phase, file) do
-    Macro.prewalk(ast, fn
+  defp validate_ast!(ast, ir, phase, file, line) do
+    Macro.prewalk(JamixirSDK.Compiler.RustCodegen.desugar_pipes(ast), fn
+      n when is_integer(n) and (n > 0xFFFF_FFFF_FFFF_FFFF or n < -0x8000_0000_0000_0000) ->
+        raise JamCompileError,
+          file: file,
+          line: line,
+          message: "Integer literal #{n} exceeds the 64-bit JAM range.",
+          hint: "Use a 64-bit integer or encode a wider value as bytes."
+
       # Floats are forbidden in deterministic PVM
       num when is_float(num) ->
         raise JamCompileError,
           file: file,
+          line: line,
           message:
             "Floating-point literal `#{num}` is not supported in deterministic JAM services.",
           hint: "Use fixed-point scaled integers (`:u64`) instead."
@@ -204,7 +212,8 @@ defmodule JamixirSDK.Compiler.Validator do
           raise JamCompileError,
             file: file,
             line: meta[:line],
-            message: "Unsupported call `#{call}/#{length(args)}`: #{msg}"
+            message: "Unsupported call `#{call}/#{length(args)}`.",
+            hint: msg
         end
 
         validate_local_call!(call, args, meta, ir, file)
@@ -250,6 +259,8 @@ defmodule JamixirSDK.Compiler.Validator do
               "Module `#{inspect(mod)}` (`#{inspect(mod)}.#{fun}/#{length(args)}`) is not available in JAM PVM.",
             hint: hint
         end
+
+        JamixirSDK.Compiler.Support.check!(mod, fun, length(args), file, meta[:line])
 
         # Check Storage phase & declared entry existence
         if mod in [Storage, JamixirSDK.Storage] do
