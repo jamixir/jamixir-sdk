@@ -32,7 +32,7 @@ defmodule JamixirSDK.MixProject do
       licenses: ["AGPL-3.0-or-later"],
       links: %{"GitHub" => @source_url},
       files:
-        ~w(lib native/jam_builder/Cargo.toml native/jam_builder/Cargo.lock native/jam_builder/src docs mix.exs README.md LICENSE)
+        ~w(lib native/jam_builder/Cargo.toml native/jam_builder/Cargo.lock native/jam_builder/rust-toolchain.toml native/jam_builder/guest-*.lock native/jam_builder/src docs mix.exs README.md LICENSE)
     ]
   end
 
@@ -161,6 +161,8 @@ defmodule JamixirSDK.MixProject do
   end
 
   defp mermaid_config(_), do: ""
+
+  def cli, do: [preferred_envs: ["test.e2e": :test, "test.unit": :test]]
 
   defp aliases do
     [

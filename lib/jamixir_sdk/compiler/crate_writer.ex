@@ -11,6 +11,10 @@ defmodule JamixirSDK.Compiler.CrateWriter do
   alias JamixirSDK.Compiler.IR.ModuleIR
   alias JamixirSDK.Compiler.RustCodegen
 
+  @native Path.expand("../../../native/jam_builder", __DIR__)
+  @external_resource Path.join(@native, "rust-toolchain.toml")
+  @toolchain File.read!(@external_resource)
+
   @doc """
   Generates the Rust crate for `ir` inside `<work_dir>/crates/<crate_name>` and
   maintains the shared workspace manifest `<work_dir>/Cargo.toml`.
@@ -36,6 +40,11 @@ defmodule JamixirSDK.Compiler.CrateWriter do
     lib_rs_path = Path.join(src_dir, "lib.rs")
     workspace_manifest = Path.join(work_dir, "Cargo.toml")
 
+    write_if_changed!(Path.join(work_dir, "rust-toolchain.toml"), @toolchain)
+    # Start with the pinned registry graph. Cargo adds the local workspace members.
+    seed = Path.join(@native, "guest-#{gp}.lock")
+    lock = Path.join(work_dir, "Cargo.lock")
+    if File.exists?(seed) and not File.exists?(lock), do: File.cp!(seed, lock)
     write_if_changed!(manifest_path, cargo_toml)
     write_if_changed!(lib_rs_path, rust_source)
     write_if_changed!(workspace_manifest, render_workspace_toml())
@@ -86,10 +95,10 @@ defmodule JamixirSDK.Compiler.CrateWriter do
     extra_deps =
       [
         if(ir.uses_ed25519,
-          do: ~s|ed25519-dalek = { version = "2.1", default-features = false }|
+          do: ~s|ed25519-dalek = { version = "=2.2.0", default-features = false }|
         ),
         if(ir.uses_sha256,
-          do: ~s|sha2 = { version = "0.10", default-features = false }|
+          do: ~s|sha2 = { version = "=0.10.9", default-features = false }|
         )
       ]
       |> Enum.reject(&is_nil/1)
@@ -118,11 +127,11 @@ defmodule JamixirSDK.Compiler.CrateWriter do
     name = #{inspect(ir.name)}
 
     [dependencies]
-    jam-pvm-common = { version = #{inspect(pvm_ver)}, default-features = false, features = [#{inspect(pvm_feature)}] }
-    jam-types = { version = #{inspect(types_ver)}, default-features = false }
-    polkavm-derive = { version = #{inspect(derive_ver)}, default-features = false }
-    codec = { package = "jam-codec", version = #{inspect(codec_ver)}, default-features = false, features = ["derive"] }
-    blake2b_simd = { version = "1.0.2", default-features = false }#{extra_block}
+    jam-pvm-common = { version = #{inspect("=" <> pvm_ver)}, default-features = false, features = [#{inspect(pvm_feature)}] }
+    jam-types = { version = #{inspect("=" <> types_ver)}, default-features = false }
+    polkavm-derive = { version = #{inspect("=" <> derive_ver)}, default-features = false }
+    codec = { package = "jam-codec", version = #{inspect("=" <> codec_ver)}, default-features = false, features = ["derive"] }
+    blake2b_simd = { version = "=1.0.5", default-features = false }#{extra_block}
     """
   end
 

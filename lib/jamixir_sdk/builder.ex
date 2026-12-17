@@ -143,21 +143,13 @@ defmodule JamixirSDK.Builder do
     builder_dir = builder_source_dir()
     bin_path = Path.join([builder_dir, "target", "release", "jam-builder"])
 
-    if File.exists?(bin_path) do
-      {:ok, bin_path}
-    else
-      manifest = Path.join(builder_dir, "Cargo.toml")
-
-      unless File.exists?(manifest) do
-        {:error, "Missing jam-builder Rust crate at #{manifest}"}
-      else
-        case System.cmd("cargo", ["build", "--release", "--manifest-path", manifest],
-               stderr_to_stdout: true
-             ) do
-          {_out, 0} -> {:ok, bin_path}
-          {out, status} -> {:error, "Failed to build jam-builder (exit #{status}):\n#{out}"}
-        end
-      end
+    # Let Cargo check freshness, even when a previous SDK version left a binary behind.
+    case System.cmd("cargo", ["build", "--release", "--locked"],
+           cd: builder_dir,
+           stderr_to_stdout: true
+         ) do
+      {_out, 0} -> {:ok, bin_path}
+      {out, status} -> {:error, "Failed to build jam-builder (exit #{status}):\n#{out}"}
     end
   end
 
@@ -185,7 +177,7 @@ defmodule JamixirSDK.Builder do
 
     args = if Keyword.get(opts, :logging, false), do: args ++ ["--logging"], else: args
 
-    case System.cmd(builder_bin, args, stderr_to_stdout: true) do
+    case System.cmd(builder_bin, args, cd: Path.dirname(manifest_path), stderr_to_stdout: true) do
       {output, 0} ->
         case extract_build_json(output) do
           {:ok, data} ->

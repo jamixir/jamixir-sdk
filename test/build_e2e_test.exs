@@ -25,6 +25,19 @@ defmodule JamixirSDK.BuildE2ETest do
     :ok
   end
 
+  @tag :tmp_dir
+  test "independent builds have identical bytes and code hashes", %{tmp_dir: dir} do
+    [a, b] =
+      for folder <- ["first", "second"] do
+        root = Path.join(dir, folder)
+        assert {:ok, result} = Builder.build(CounterService, work_dir: root, out_dir: root)
+        result
+      end
+
+    assert a.code_hash == b.code_hash
+    assert File.read!(a.jam_path) == File.read!(b.jam_path)
+  end
+
   test "compiles all 8 Elixir example services & authorizers into valid GP v0.8.1 .jam PVM blobs" do
     modules = [
       {HashChainService, :service, 2},
