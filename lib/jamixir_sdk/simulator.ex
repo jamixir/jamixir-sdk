@@ -47,6 +47,11 @@ defmodule JamixirSDK.Simulator do
     preimages: %{},
     foreign_preimages: %{},
     solicited: %{},
+    foreign_solicited: %{},
+    privileges: %{manager: 0, assigners: [0, 0], delegator: 0, registrar: 0, always: %{}},
+    queues: %{},
+    queue_size: 80,
+    next_validators: <<>>,
     transfers: [],
     exports: [],
     extrinsics: [],
@@ -536,6 +541,164 @@ defmodule JamixirSDK.Simulator do
     end)
   end
 
+  @max 0xFFFF_FFFF_FFFF_FFFF
+  @who @max - 3
+  @huh @max - 8
+
+  @doc false
+  def compile(service, <<_::256>> = hash, offset, length) do
+    data =
+      if service in [@max, get_state!().service_id],
+        do: historical_lookup(hash),
+        else: foreign_historical_lookup(service, hash)
+
+    code =
+      if data do
+        start = min(offset, byte_size(data))
+        binary_part(data, start, min(length, byte_size(data) - start))
+      end
+
+    JamixirSDK.InnerPVM.call(:compile, [code])
+  end
+
+  for {function, arity} <- [
+        compile: 1,
+        machine: 2,
+        peek: 3,
+        poke: 3,
+        pages: 4,
+        invoke: 3,
+        expunge: 2
+      ] do
+    args = Macro.generate_arguments(arity, __MODULE__)
+    @doc false
+    def unquote(function)(unquote_splicing(args)) do
+      get_state!()
+      JamixirSDK.InnerPVM.call(unquote(function), [unquote_splicing(args)])
+    end
+  end
+
+  @doc false
+  def query(hash, len), do: query(@max, hash, len)
+  @doc false
+  def query(service, <<_::256>> = hash, len) do
+    s = get_state!()
+    local = service in [@max, s.service_id]
+
+    cond do
+      len not in 0..0xFFFF_FFFD ->
+        {@huh, 0}
+
+      not local and not Map.has_key?(s.services, service) ->
+        {@who, 0}
+
+      true ->
+        requests = if local, do: s.solicited, else: Map.get(s.foreign_solicited, service, %{})
+
+        case requests[{hash, len}] do
+          nil -> {@max, 0}
+          x when x in [[], :unprovided] -> {0, 0}
+          [a] -> {1 + 0x1_0000_0000 * a, 0}
+          [a, b] -> {2 + 0x1_0000_0000 * a, b}
+          [a, b, c] -> {3 + 0x1_0000_0000 * a, b + 0x1_0000_0000 * c}
+        end
+    end
+  end
+
+  @doc false
+  def bless(manager, assigners, delegator, registrar, always) do
+    update_state_ret!(fn s ->
+      old = s.privileges
+
+      if byte_size(assigners) != 4 * length(old.assigners) or rem(byte_size(always), 12) != 0,
+        do: reject("invalid privilege table size")
+
+      ids = for <<id::little-32 <- assigners>>, do: id
+
+      ids =
+        Enum.zip_with(ids, old.assigners, fn id, prior ->
+          if id == 0xFFFF_FFFF, do: prior, else: id
+        end)
+
+      gas = for <<id::little-32, limit::little-64 <- always>>, into: %{}, do: {id, limit}
+
+      new = %{
+        manager: keep(manager, old.manager),
+        assigners: ids,
+        delegator: keep(delegator, old.delegator),
+        registrar: keep(registrar, old.registrar),
+        always: gas
+      }
+
+      allowed =
+        s.service_id == old.manager or
+          (new.manager == old.manager and gas == old.always and
+             (new.delegator == old.delegator or s.service_id == old.delegator) and
+             (new.registrar == old.registrar or s.service_id == old.registrar) and
+             Enum.all?(Enum.zip(ids, old.assigners), fn {id, prior} ->
+               id == prior or prior == s.service_id
+             end))
+
+      cond do
+        not allowed or map_size(gas) * 12 != byte_size(always) ->
+          {@huh, s}
+
+        Enum.any?([new.manager, new.delegator, new.registrar], &(&1 not in 0..0xFFFF_FFFF)) ->
+          {@who, s}
+
+        true ->
+          {0, %{s | privileges: new}}
+      end
+    end)
+  end
+
+  defp keep(@max, prior), do: prior
+  defp keep(id, _prior), do: id
+
+  @doc false
+  def assign(core, queue, assigner) do
+    update_state_ret!(fn s ->
+      p = s.privileges
+
+      cond do
+        byte_size(queue) != 32 * s.queue_size ->
+          reject("invalid authorization queue length")
+
+        core < 0 or core >= length(p.assigners) ->
+          {@max - 5, s}
+
+        Enum.at(p.assigners, core) != s.service_id ->
+          {@huh, s}
+
+        assigner not in 0..0xFFFF_FFFF ->
+          {@who, s}
+
+        true ->
+          p = %{p | assigners: List.replace_at(p.assigners, core, assigner)}
+          {0, %{s | privileges: p, queues: Map.put(s.queues, core, queue)}}
+      end
+    end)
+  end
+
+  @doc false
+  def designate(keys) do
+    update_state_ret!(fn s ->
+      count = div(byte_size(keys), 336)
+
+      cond do
+        rem(byte_size(keys), 336) != 0 ->
+          reject("invalid validator key length")
+
+        s.service_id != s.privileges.delegator or rem(count, 3) != 0 or count < 6 or
+            count > 3 * length(s.privileges.assigners) ->
+          {@huh, s}
+
+        true ->
+          {0, %{s | next_validators: keys}}
+      end
+    end)
+  end
+
   # --- Internal Process-Dictionary Context ---
 
   defp with_sim(sim, fun) do
@@ -543,7 +706,7 @@ defmodule JamixirSDK.Simulator do
     Process.put(@state_key, sim)
 
     try do
-      res = fun.()
+      res = JamixirSDK.InnerPVM.with_session(fun)
       final = Process.get(@state_key)
       {:ok, res, final}
     rescue
@@ -591,6 +754,11 @@ defmodule JamixirSDK.Simulator do
       transfers: s.transfers,
       yielded_hash: s.yielded_hash,
       solicited: s.solicited,
+      preimages: s.preimages,
+      foreign_preimages: s.foreign_preimages,
+      privileges: s.privileges,
+      queues: s.queues,
+      next_validators: s.next_validators,
       services: s.services,
       code_hash: s.code_hash,
       zombified: s.zombified

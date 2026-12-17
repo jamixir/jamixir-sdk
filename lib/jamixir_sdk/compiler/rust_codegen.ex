@@ -3041,6 +3041,33 @@ defmodule JamixirSDK.Compiler.RustCodegen do
      {:result, :unit, {:enum, :api_error}}, ctx2}
   end
 
+  defp emit_host_call(fun, args, ctx)
+       when fun in [
+              :compile,
+              :machine,
+              :peek,
+              :poke,
+              :pages,
+              :invoke,
+              :expunge,
+              :bless,
+              :assign,
+              :designate,
+              :query
+            ] do
+    {types, result, body} = JamixirSDK.Compiler.HostABI.lower(fun, length(args))
+
+    {bindings, ctx} =
+      Enum.zip(args, types)
+      |> Enum.with_index()
+      |> Enum.map_reduce(ctx, fn {{arg, type}, index}, c ->
+        {value, actual, c} = emit_expr(arg, %{c | expected: type})
+        {"let a#{index}: #{TS.rust_type(type, ctx.ir)} = #{TS.coerce(value, actual, type)};", c}
+      end)
+
+    {"{ use jam_pvm_common::imports as api; #{Enum.join(bindings, " ")} #{body} }", result, ctx}
+  end
+
   # --- Crypto, Bytes, Math, Codec Calls ---
 
   defp emit_crypto_call(:blake2b_256, [data_ast], ctx) do

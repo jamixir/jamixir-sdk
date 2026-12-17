@@ -41,6 +41,22 @@ defmodule JamixirSDK.PVM do
           ),
           fn {k, v} -> {to_string(k), hex(v)} end
         ),
+      caller: sim.service_id,
+      services: Map.keys(sim.services),
+      preimages:
+        Map.new(Map.put(sim.foreign_preimages, sim.service_id, sim.preimages), fn {id, entries} ->
+          {to_string(id), Map.new(entries, fn {hash, data} -> {hex(hash), hex(data)} end)}
+        end),
+      requests:
+        Map.new(Map.put(sim.foreign_solicited, sim.service_id, sim.solicited), fn {id, entries} ->
+          {to_string(id),
+           Map.new(entries, fn {{hash, len}, slots} ->
+             {"#{hex(hash)}:#{len}", if(slots == :unprovided, do: [], else: slots)}
+           end)}
+        end),
+      privileges: sim.privileges,
+      queues: Map.new(sim.queues, fn {k, v} -> {to_string(k), hex(v)} end),
+      validators: hex(sim.next_validators),
       storage: storage(sim),
       balance: sim.balance + incoming(phase, input)
     }

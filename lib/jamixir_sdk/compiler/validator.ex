@@ -39,6 +39,10 @@ defmodule JamixirSDK.Compiler.Validator do
   }
 
   @accumulate_only_host_calls MapSet.new([
+                                :query,
+                                :bless,
+                                :assign,
+                                :designate,
                                 :my_info,
                                 :service_info,
                                 :transfer,
@@ -57,6 +61,13 @@ defmodule JamixirSDK.Compiler.Validator do
                               ])
 
   @refine_only_host_calls MapSet.new([
+                            :compile,
+                            :machine,
+                            :peek,
+                            :poke,
+                            :pages,
+                            :invoke,
+                            :expunge,
                             :auth_trace,
                             :export,
                             :extrinsic,
@@ -74,17 +85,44 @@ defmodule JamixirSDK.Compiler.Validator do
   def validate!(%ModuleIR{} = ir) do
     validate_storage_declarations!(ir)
 
-    Enum.each(ir.functions, fn %FunctionSpec{} = func ->
-      phase = function_phase(ir.kind, func.name)
+    functions = Map.new(ir.functions, &{{&1.name, &1.arity}, &1})
 
-      Enum.each(func.clauses, fn %ClauseSpec{args: args, guards: guards, body: body, line: line} ->
-        Enum.each(args, &validate_ast!(&1, ir, phase, func.file, line))
-        Enum.each(guards, &validate_ast!(&1, ir, phase, func.file, line))
-        validate_ast!(body, ir, phase, func.file, line)
-      end)
+    Enum.reduce(ir.functions, MapSet.new(), fn func, seen ->
+      validate_function(func, function_phase(ir.kind, func.name), ir, functions, seen)
     end)
 
     :ok
+  end
+
+  # A helper reachable in multiple phases must obey the rules of each one.
+  defp validate_function(%FunctionSpec{} = func, phase, ir, functions, seen) do
+    key = {func.name, func.arity, phase}
+
+    if MapSet.member?(seen, key) do
+      seen
+    else
+      Enum.reduce(func.clauses, MapSet.put(seen, key), fn %ClauseSpec{} = clause, acc ->
+        ast = clause.args ++ clause.guards ++ [clause.body]
+        validate_ast!(ast, ir, phase, func.file, clause.line)
+
+        ast
+        |> JamixirSDK.Compiler.RustCodegen.desugar_pipes()
+        |> Macro.prewalker()
+        |> Enum.reduce(acc, fn node, checked ->
+          call =
+            case node do
+              {:&, _, [{:/, _, [{name, _, _}, arity]}]} -> {name, arity}
+              {name, _, args} when is_atom(name) and is_list(args) -> {name, length(args)}
+              _ -> nil
+            end
+
+          case functions[call] do
+            nil -> checked
+            helper -> validate_function(helper, phase, ir, functions, checked)
+          end
+        end)
+      end)
+    end
   end
 
   defp validate_storage_declarations!(%ModuleIR{

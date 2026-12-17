@@ -118,7 +118,8 @@ JamixirSDK.PVM.assert_gas_below(result, 100_000)
 ```
 
 The test host supports gas, heap growth, protocol parameters, entropy, authorization,
-accumulation inputs, local storage, checkpoints, funded deferred transfers and yield.
+accumulation inputs, local storage, checkpoints, funded deferred transfers, yield,
+inner machines, privileged service changes and preimage request queries.
 Unhandled calls fail the test. It uses isolated service state and the tiny network parameters.
 
 ## CLI Tasks

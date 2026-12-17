@@ -26,6 +26,15 @@ defmodule JamixirSDK.Parity do
 
     if phase == :accumulate do
       assert result["storage"] == storage(next), label
+
+      assert result["privileges"] ==
+               :json.decode(IO.iodata_to_binary(:json.encode(next.privileges))),
+             label
+
+      assert result["queues"] == Map.new(next.queues, fn {k, v} -> {to_string(k), hex(v)} end),
+             label
+
+      assert result["validators"] == hex(next.next_validators), label
       assert result["balance"] == next.balance, label
 
       assert result["transfers"] ==
