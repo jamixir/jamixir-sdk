@@ -2,7 +2,7 @@ defmodule JamixirSDK do
   @moduledoc """
   **JamixirSDK** — The Elixir framework for building Polkadot JAM Services & Authorizers (GP v0.8.1).
 
-  Write services 100% in Elixir with declarative Ecto-like `schema`, `enum`, and `storage`
+  Write services in a subset of Elixir with declarative Ecto-like `schema`, `enum`, and `storage`
   blocks, test them instantaneously on the BEAM with `JamixirSDK.Test`, and compile them into
   tiny, deterministic, production-ready `.jam` PVM blobs backed by Parity's official Rust SDK
   (`jam-pvm-common 0.2.0` + `cargo-jam-build 0.2.0`).

@@ -2,7 +2,7 @@
 
 **The Elixir framework for building Polkadot JAM Services & Authorizers (GP v0.8.1).**
 
-Write JAM services 100% in Elixir with declarative Ecto-inspired `schema`, `enum`, and `storage` blocks, test them instantaneously on the BEAM with ExUnit, and compile them into tiny, deterministic, GP-compliant `.jam` PVM blobs (compatible with **Jamixir**, **PolkaJam**, and any GP v0.8.1 JAM client) using Parity's official Rust SDK (`jam-pvm-common 0.2.0` + `cargo-jam-build 0.2.0`) under the hood — with zero Rust boilerplate.
+Write JAM services in [a subset of Elixir](docs/LANGUAGE.md). Define schemas, enums and storage, test on the BEAM with ExUnit, and compile to GP v0.8.1 `.jam` blobs using the Rust SDK.
 
 ---
 
@@ -51,7 +51,7 @@ mix jam.inspect priv/jam/my_service.jam
 
 ## Features
 
-- **100% Elixir Authoring Experience**
+- **[Supported Elixir features](docs/LANGUAGE.md)**
   - `use JamixirSDK.Service` & `use JamixirSDK.Authorizer`
   - Ecto-inspired `schema :account do ... end` (generates both Elixir structs & Rust `#[derive(Encode, Decode)]` structs)
   - Tagged unions `enum :action do ... end` (unit, tuple, and struct variants with identical JAM wire layout)
@@ -73,7 +73,7 @@ mix jam.inspect priv/jam/my_service.jam
 
 ## Included Examples
 
-All 8 examples compile to GP v0.8.1 `.jam` blobs via `mix jam.build` and have been verified bit-for-bit on Jamixir's real GP v0.8.1 PolkaVM:
+The end-to-end suite builds all eight examples and compares their outputs and outcomes with Jamixir’s JIP-9 PVM.
 
 - [`examples/jamx_service.ex`](examples/jamx_service.ex) — Full non-custodial exchange (`JamX`) in pure Elixir: Ed25519 verification in `refine`, uniform-price batch auctions, issuer tokens with attestor caps & opt-in, Pix/BTC conditional escrow deals, guardian freeze & daily limits, timelocked upgrades
 - [`examples/amm_pool_service.ex`](examples/amm_pool_service.ex) — Constant-product AMM (`x * y = k`, 0.30% fee, 128-bit `Math.isqrt/1` LP shares)

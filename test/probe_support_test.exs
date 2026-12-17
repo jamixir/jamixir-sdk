@@ -1,0 +1,27 @@
+defmodule JamixirSDK.ProbeSupportTest do
+  use ExUnit.Case
+  alias JamixirSDK.{CompileError, Probes}
+
+  test "every probe has inputs and every refusal has a source location and guidance" do
+    probes = Probes.all()
+    assert length(Enum.uniq_by(probes, &elem(&1, 0))) == 125
+
+    for {name, _, _, _, inputs} <- probes do
+      assert inputs != [], name
+    end
+
+    for name <- Map.keys(Probes.refusals()) do
+      probe = List.keyfind(probes, name, 0)
+      assert probe
+      error = assert_raise CompileError, fn -> Probes.compile!(probe) end
+      assert error.file == name <> ".ex"
+      assert is_integer(error.line) and error.line > 0
+      assert is_binary(error.hint) and byte_size(error.hint) > 0
+      assert error.message != ""
+    end
+  end
+
+  test "the published language table matches the tested probes" do
+    assert File.read!("docs/LANGUAGE.md") == Probes.language()
+  end
+end

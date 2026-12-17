@@ -58,13 +58,19 @@ defmodule JamixirSDK.MixProject do
       source_ref: "v#{@version}",
       extras: [
         "README.md": [title: "Overview"],
+        "docs/LANGUAGE.md": [title: "Elixir language support"],
         "docs/TUTORIAL.md": [title: "End-to-End Tutorial"],
         "docs/HOST_CALLS.md": [title: "Host Calls Reference"],
         "docs/ARCHITECTURE.md": [title: "System Architecture"],
         LICENSE: [title: "License"]
       ],
       groups_for_extras: [
-        Guides: ["docs/TUTORIAL.md", "docs/HOST_CALLS.md", "docs/ARCHITECTURE.md"]
+        Guides: [
+          "docs/TUTORIAL.md",
+          "docs/LANGUAGE.md",
+          "docs/HOST_CALLS.md",
+          "docs/ARCHITECTURE.md"
+        ]
       ],
       groups_for_modules: [
         "Service & Authorizer DSL": [
