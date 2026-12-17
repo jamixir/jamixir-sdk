@@ -264,5 +264,5 @@ if x == :big, do: "B", else: "S"', u.([1, 5])},
    u.([5])},
   {"stack_depth", "",
    "defp chain(0, h), do: h\ndefp chain(n, h), do: Crypto.blake2b_256(chain(n - 1, h) <> <<n::little-unsigned-64>>)",
-   a <> "chain(a, payload)", u.([10, 2000, 50000])}
+   a <> "chain(a, payload)", u.([10, 128, 129, 2000, 50000])}
 ]

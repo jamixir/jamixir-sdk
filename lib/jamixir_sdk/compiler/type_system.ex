@@ -6,7 +6,7 @@ defmodule JamixirSDK.Compiler.TypeSystem do
 
   alias JamixirSDK.Compiler.IR.{EnumSpec, ModuleIR, SchemaSpec}
 
-  @int_types [:u8, :u16, :u32, :u64, :i64, :usize]
+  @int_types [:wide, :u8, :u16, :u32, :u64, :i64, :usize]
 
   @doc "Resolves a user-facing type atom/tuple into an internal canonical compiler type."
   def resolve_type(type, %ModuleIR{} = ir) do
@@ -88,6 +88,7 @@ defmodule JamixirSDK.Compiler.TypeSystem do
       :u32 -> "u32"
       :u64 -> "u64"
       :i64 -> "i64"
+      :wide -> "i128"
       :usize -> "usize"
       :bool -> "bool"
       :unit -> "()"
@@ -121,7 +122,7 @@ defmodule JamixirSDK.Compiler.TypeSystem do
 
   @doc "Returns true if the Rust representation implements `Copy`."
   def copy_type?(t)
-      when t in [:u8, :u16, :u32, :u64, :i64, :usize, :bool, :unit, :hash32, :sig64, :memo],
+      when t in [:wide, :u8, :u16, :u32, :u64, :i64, :usize, :bool, :unit, :hash32, :sig64, :memo],
       do: true
 
   def copy_type?({:fixed_bytes, _}), do: true
@@ -163,7 +164,7 @@ defmodule JamixirSDK.Compiler.TypeSystem do
 
   def unify(a, b) when a in @int_types and b in @int_types do
     cond do
-      a == :i64 or b == :i64 -> :i64
+      a in [:i64, :wide] or b in [:i64, :wide] -> :wide
       a == :u64 or b == :u64 -> :u64
       a == :usize or b == :usize -> :u64
       a == :u32 or b == :u32 -> :u32
@@ -186,6 +187,14 @@ defmodule JamixirSDK.Compiler.TypeSystem do
       expected == :any or actual == expected ->
         code
 
+      match?({:tuple, _}, actual) and match?({:tuple, _}, expected) ->
+        fields =
+          Enum.zip(elem(actual, 1), elem(expected, 1))
+          |> Enum.with_index()
+          |> Enum.map_join(", ", fn {{a, b}, i} -> coerce("__fields.#{i}", a, b) end)
+
+        "{ let __fields = #{code}; (#{fields},) }"
+
       expected == :unit ->
         "{ let _ = #{code}; () }"
 
@@ -203,6 +212,9 @@ defmodule JamixirSDK.Compiler.TypeSystem do
 
       expected == :memo and actual == :bytes ->
         "__jam_rt::to_memo(&(#{code}))"
+
+      int_type?(expected) and match?({:option, _}, actual) ->
+        coerce("(#{code}).unwrap()", elem(actual, 1), expected)
 
       int_type?(expected) and int_type?(actual) ->
         "((#{code}) as #{rust_primitive(expected)})"
@@ -322,6 +334,7 @@ defmodule JamixirSDK.Compiler.TypeSystem do
   defp rust_primitive(:u16), do: "u16"
   defp rust_primitive(:u32), do: "u32"
   defp rust_primitive(:u64), do: "u64"
+  defp rust_primitive(:wide), do: "i128"
   defp rust_primitive(:i64), do: "i64"
   defp rust_primitive(:usize), do: "usize"
 end

@@ -11,7 +11,7 @@ defmodule JamixirSDK.Compiler.Support do
     Keyword => ~w(get)a,
     MapSet => ~w(new size put delete member? to_list)a,
     Tuple => [:to_list],
-    String => ~w(to_integer split trim replace starts_with? contains? slice)a,
+    String => ~w(length upcase to_integer split trim replace starts_with? contains? slice)a,
     Integer => ~w(pow digits to_string)a,
     Base => [:encode16],
     Access => [:get],

@@ -37,6 +37,7 @@ defmodule JamixirSDK.Service do
 
   ## Options
 
+  - `stack:` — stack bytes, a multiple of 4096 (default 131072). Direct non-tail recursion is limited to one level per 1024 bytes.
   - `name:` — human-readable metadata name baked into the `.jam` blob (defaults to module basename)
   - `version:` — semver string for blob metadata (default `"0.1.0"`)
   - `license:` — SPDX license for blob metadata (default `"AGPL-3.0-or-later"`)
@@ -87,6 +88,8 @@ defmodule JamixirSDK.Service do
       Module.register_attribute(__MODULE__, :jam_storage, accumulate: true)
       Module.register_attribute(__MODULE__, :jam_clauses, accumulate: true)
 
+      import Kernel, except: [def: 2, defp: 2]
+      import JamixirSDK.Compiler.Definition, only: [def: 2, defp: 2]
       @jam_opts unquote(opts)
       @on_definition {JamixirSDK.Service, :__on_definition__}
       @before_compile JamixirSDK.Service
@@ -105,7 +108,13 @@ defmodule JamixirSDK.Service do
              :encode,
              :decode
            ] do
-      resolved_body = inline_module_attrs(body[:do], env.module)
+      source =
+        case Module.get_attribute(env.module, :jam_source) do
+          {ast} -> ast
+          nil -> body[:do]
+        end
+
+      resolved_body = inline_module_attrs(source, env.module)
       resolved_guards = Enum.map(guards, &inline_module_attrs(&1, env.module))
 
       clause = %ClauseSpec{
@@ -223,15 +232,6 @@ defmodule JamixirSDK.Service do
     uses_ed25519 = uses_crypto_fn?(functions, [:ed25519_verify])
     uses_sha256 = uses_crypto_fn?(functions, [:sha256, :sha256d])
 
-    # Default PolkaVM stack is 8 KiB; Ed25519 verification or large multi-handler
-    # services need a larger stack (64 KiB) to avoid page faults in PVM.
-    default_stack =
-      if uses_ed25519 or length(functions) >= 8 do
-        65_536
-      else
-        nil
-      end
-
     ir = %ModuleIR{
       module: mod,
       name: Keyword.get(opts, :name, mod_name),
@@ -249,7 +249,7 @@ defmodule JamixirSDK.Service do
       uses_crypto: uses_crypto?(functions),
       uses_ed25519: uses_ed25519,
       uses_sha256: uses_sha256,
-      min_stack_size: Keyword.get(opts, :min_stack_size, default_stack)
+      min_stack_size: JamixirSDK.Runtime.stack(opts)
     }
 
     # Compile-time validation — catch BEAM-only / invalid-phase constructs early!

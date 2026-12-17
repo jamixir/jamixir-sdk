@@ -70,6 +70,7 @@ defmodule JamixirSDK.Compiler.CrateWriter do
     opt-level = "z"
     lto = true
     codegen-units = 1
+    overflow-checks = true
     panic = "abort"
     """
   end
@@ -131,6 +132,7 @@ defmodule JamixirSDK.Compiler.CrateWriter do
     jam-types = { version = #{inspect("=" <> types_ver)}, default-features = false }
     polkavm-derive = { version = #{inspect("=" <> derive_ver)}, default-features = false }
     codec = { package = "jam-codec", version = #{inspect("=" <> codec_ver)}, default-features = false, features = ["derive"] }
+    unicode-segmentation = { version = "=1.12.0", default-features = false }
     blake2b_simd = { version = "=1.0.5", default-features = false }#{extra_block}
     """
   end

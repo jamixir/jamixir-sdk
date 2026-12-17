@@ -161,3 +161,18 @@ The generated Rust uses a panic with the supplied message. Production builds can
 strip that message during optimization. The PVM has no stack unwinding, so
 `try`, `rescue`, `throw` and `catch` are rejected at compile time. Use
 `{:ok, value}` and `{:error, reason}` with `with` or `case` for recoverable errors.
+
+## Integer and stack limits
+
+An arithmetic result must fit the union of signed and unsigned 64-bit values
+(−2⁶³ through 2⁶⁴−1). The compiler uses a wider temporary to check each operation
+before conversion to a wire type. Overflow, division by zero and shift counts
+outside 0–63 raise `ArithmeticError` on the BEAM and panic on the PVM.
+`Bytes.from_u64_le/1` writes the low 64 bits, including for negative results.
+
+The default stack is 128 KiB. Set `use JamixirSDK.Service, stack: 262_144` to
+choose a size in bytes, in multiples of 4096. Direct non-tail recursion emits a
+warning and has a conservative limit of one nested call per KiB on both runtimes.
+The BLAKE2b chain probe succeeds at depth 128 and fails at 129 with the default.
+Actual stack usage varies by function. Large frames or mutual recursion can run
+out earlier. Prefer bounded reductions for large inputs.
