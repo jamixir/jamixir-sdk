@@ -79,6 +79,11 @@ defmodule JamixirSDK.Compiler.Definition do
      end)}
   end
 
+  defp rewrite({{:., _, [{:__aliases__, _, [:Map]}, fun]}, _, [input]})
+       when fun in [:keys, :values, :to_list] do
+    quote do: JamixirSDK.Runtime.map_entries(unquote(fun), unquote(rewrite(input)))
+  end
+
   defp rewrite({{:., _, [{:__aliases__, _, [:MapSet]}, :to_list]}, _, [input]}),
     do: ordered(input)
 

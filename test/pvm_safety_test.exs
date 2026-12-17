@@ -39,6 +39,23 @@ defmodule JamixirSDK.PVMSafetyTest do
     end
   end
 
+  defmodule LargeMap do
+    use JamixirSDK.Service
+    @impl true
+    def refine(_ctx, _payload) do
+      entries = for k <- 1..64, into: %{}, do: {k, k + 1}
+      first = entries |> Map.keys() |> List.first()
+      last = entries |> Map.values() |> List.last()
+      sum = Enum.reduce(entries, 0, fn {key, _}, acc -> rem(acc * 17 + key, 1_000_003) end)
+      <<first::little-64, last::little-64, sum::little-64>>
+    end
+  end
+
+  test "map iteration stays sorted above the BEAM small-map threshold" do
+    expected = Enum.reduce(1..64, 0, fn key, acc -> rem(acc * 17 + key, 1_000_003) end)
+    assert LargeMap.refine(nil, "") == <<1::little-64, 65::little-64, expected::little-64>>
+  end
+
   defmodule BinaryFields do
     use JamixirSDK.Service
     @impl true
@@ -66,6 +83,7 @@ defmodule JamixirSDK.PVMSafetyTest do
   test "binary case, dynamic widths, trailing fields and exits on a real PVM" do
     for {mod, inputs} <- [
           {BinaryFields, [<<16, 1, 2, 2, 4, 5, 6>>, <<8, 1, 3, 2>>, <<0, 0, 9>>, <<255>>]},
+          {LargeMap, [""]},
           {Exit, ["stop", "go"]}
         ] do
       assert {:ok, build} = Builder.build(mod, out_dir: "_build/safety")

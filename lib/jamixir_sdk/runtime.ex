@@ -20,6 +20,10 @@ defmodule JamixirSDK.Runtime do
   def ordered(map) when is_map(map) and not is_struct(map), do: Enum.sort(map)
   def ordered(other), do: other
 
+  def map_entries(:to_list, map), do: ordered(map)
+  def map_entries(:keys, map), do: Enum.map(ordered(map), &elem(&1, 0))
+  def map_entries(:values, map), do: Enum.map(ordered(map), &elem(&1, 1))
+
   def stack(opts) do
     size = Keyword.get(opts, :stack, Keyword.get(opts, :min_stack_size, 131_072))
 
