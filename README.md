@@ -98,7 +98,7 @@ All 8 examples compile to GP v0.8.1 `.jam` blobs via `mix jam.build` and have be
 
 ## Requirements
 
-- Elixir `~> 1.17` (tested on Elixir 1.19 / OTP 28)
+- Elixir `~> 1.17` and Erlang/OTP 27 or later (required for `:json`)
 - Rust toolchain with `rust-src` component (`rustup component add rust-src`)
 
 ## CLI Tasks

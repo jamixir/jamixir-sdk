@@ -5,6 +5,10 @@ defmodule JamixirSDK.MixProject do
   @source_url "https://github.com/jamixir/jamixir-sdk"
 
   def project do
+    if String.to_integer(System.otp_release()) < 27 do
+      Mix.raise("JamixirSDK requires Erlang/OTP 27 or later for :json. Please upgrade Erlang.")
+    end
+
     [
       app: :jamixir_sdk,
       version: @version,
