@@ -109,8 +109,17 @@ defmodule JamixirSDK.Helpers do
 
       {qualified(mod, fun), m, args}
     else
-      parts = mod |> Module.split() |> Enum.map(&String.to_atom/1)
-      {{:., dot, [{:__aliases__, m, parts}, fun]}, m, args}
+      target =
+        case Atom.to_string(mod) do
+          "Elixir." <> _ ->
+            parts = mod |> Module.split() |> Enum.map(&String.to_atom/1)
+            {:__aliases__, m, parts}
+
+          _ ->
+            mod
+        end
+
+      {{:., dot, [target, fun]}, m, args}
     end
   end
 

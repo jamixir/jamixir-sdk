@@ -95,13 +95,61 @@ defmodule JamixirSDK.BuildE2ETest do
 
     payload =
       case mod do
-        HashChainService -> "hello jam"
-        CounterService -> mod.encode(:action, {:increment, 15})
-        TokenService -> mod.encode(:action, {:mint, %{to: <<1::256>>, amount: 25}})
-        AmmPoolService -> mod.encode(:action, {:add_liquidity, %{amount_a: 12, amount_b: 3}})
-        _ -> <<255>>
+        HashChainService ->
+          "hello jam"
+
+        CounterService ->
+          mod.encode(:action, {:increment, 15})
+
+        TokenService ->
+          mod.encode(:action, {:mint, %{to: <<1::256>>, amount: 25}})
+
+        AmmPoolService ->
+          mod.encode(:action, {:add_liquidity, %{amount_a: 12, amount_b: 3}})
+
+        DaoGovernanceService ->
+          mod.encode(:action, {:grant_voting_power, %{member: <<1::256>>, weight: 50}})
+
+        EscrowService ->
+          mod.encode(
+            :command,
+            {:create,
+             %{
+               buyer_service: 5,
+               seller_service: 6,
+               arbiter_pubkey: <<1::256>>,
+               amount: 25,
+               deadline_slot: 100
+             }}
+          )
+
+        JamXService ->
+          {public, seed} = Crypto.dev_keypair("parity fixture")
+          op = {:create_token, %{symbol: "BRL", attestor: <<2::256>>, initial_cap: 10_000}}
+          message = mod.op_signing_message(sim.service_id, public, 0, op)
+          signature = Crypto.ed25519_sign(seed, message)
+
+          mod.encode(
+            :payload,
+            {:signed_op, %{account: public, signer: public, nonce: 0, op: op, sig: signature}}
+          )
       end
 
+    if mod in [DaoGovernanceService, EscrowService, JamXService] do
+      compare_payload(build, sim, <<255>>)
+    end
+
+    next = compare_payload(build, sim, payload)
+
+    case mod do
+      DaoGovernanceService -> assert Simulator.read_storage(next, :weights, <<1::256>>) == 50
+      EscrowService -> assert Simulator.read_storage(next, :escrows, 1).amount == 25
+      JamXService -> assert Simulator.read_storage(next, :tokens, 1).symbol == "BRL"
+      _ -> :ok
+    end
+  end
+
+  defp compare_payload(%{module: mod} = build, sim, payload) do
     {result, _} = Parity.compare!(build, sim, :refine, payload)
     PVM.assert_gas_below(result, 1_000_000_000)
     :ok = PVM.assert_gas_below(result, result["gas"] + 1)
@@ -127,6 +175,8 @@ defmodule JamixirSDK.BuildE2ETest do
       assert Simulator.read_storage(next, :count) == 30
       assert Simulator.read_storage(next, :total_received) == 77
     end
+
+    next
   end
 
   defmodule Rollback do

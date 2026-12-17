@@ -39,6 +39,30 @@ defmodule JamixirSDK.PVMSafetyTest do
     end
   end
 
+  test "imported Erlang calls use the same allowlist and diagnostic as qualified calls" do
+    error =
+      assert_raise JamixirSDK.CompileError, fn ->
+        Code.compile_string(
+          """
+          defmodule ImportedRandom do
+            use JamixirSDK.Service
+            import :rand, only: [uniform: 1]
+            def refine(_, payload) do
+              uniform(3)
+              payload
+            end
+          end
+          """,
+          "unsafe.ex"
+        )
+      end
+
+    assert error.file == "unsafe.ex"
+    assert error.line == 5
+    assert error.message =~ ":rand.uniform/1"
+    assert error.hint =~ "Host.entropy"
+  end
+
   defmodule LargeMap do
     use JamixirSDK.Service
     @impl true
@@ -80,6 +104,7 @@ defmodule JamixirSDK.PVMSafetyTest do
   end
 
   @tag :e2e
+  @tag timeout: 300_000
   test "binary case, dynamic widths, trailing fields and exits on a real PVM" do
     for {mod, inputs} <- [
           {BinaryFields, [<<16, 1, 2, 2, 4, 5, 6>>, <<8, 1, 3, 2>>, <<0, 0, 9>>, <<255>>]},
