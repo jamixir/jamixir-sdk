@@ -79,6 +79,9 @@ defmodule JamixirSDK.Compiler.Definition do
      end)}
   end
 
+  defp rewrite({{:., _, [{:__aliases__, _, [:MapSet]}, :to_list]}, _, [input]}),
+    do: ordered(input)
+
   defp rewrite({{:., _, [{:__aliases__, _, [:Enum]}, fun]} = call, m, [input | rest]}) do
     args = [ordered(input) | Enum.map(rest, &rewrite/1)]
 
