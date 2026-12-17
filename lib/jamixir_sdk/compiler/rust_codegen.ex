@@ -1416,15 +1416,47 @@ defmodule JamixirSDK.Compiler.RustCodegen do
 
     {assigns, ctx3} =
       Enum.map_reduce(updates, ctx2, fn {fname, fval_ast}, c ->
-        ft = TS.field_type(t_type, fname, c.ir)
-        {vc, vt, c2} = emit_expr(fval_ast, %{c | expected: ft})
-        {"#{tmp}.#{safe_ident(fname)} = #{TS.coerce(vc, vt, ft)};", c2}
+        case t_type do
+          {:map, kt, ft} ->
+            {kc, ka, c} = emit_expr(fname, %{c | expected: kt})
+            {vc, vt, c} = emit_expr(fval_ast, %{c | expected: ft})
+
+            {"*#{tmp}.get_mut(&(#{TS.coerce(kc, ka, kt)})).unwrap() = #{TS.coerce(vc, vt, ft)};",
+             c}
+
+          _ ->
+            ft = TS.field_type(t_type, fname, c.ir)
+            {vc, vt, c2} = emit_expr(fval_ast, %{c | expected: ft})
+            {"#{tmp}.#{safe_ident(fname)} = #{TS.coerce(vc, vt, ft)};", c2}
+        end
       end)
 
     block =
       "{\n    let mut #{tmp} = #{t_code};\n#{indent(Enum.join(assigns, "\n"), 4)}\n    #{tmp}\n}"
 
     {block, t_type, ctx3}
+  end
+
+  defp do_emit_expr({:%{}, _, pairs}, ctx) do
+    {items, c} =
+      Enum.map_reduce(pairs, ctx, fn {k, v}, c ->
+        {kc, kt, c} = emit_expr(k, %{c | expected: :any})
+        {vc, vt, c} = emit_expr(v, %{c | expected: :any})
+        {{kc, kt, vc, vt}, c}
+      end)
+
+    {kt, vt} =
+      Enum.reduce(items, {:any, :any}, fn {_, k, _, v}, {kt, vt} ->
+        {TS.unify(kt, k), TS.unify(vt, v)}
+      end)
+
+    assigns =
+      Enum.map_join(items, " ", fn {kc, k, vc, v} ->
+        "__map.insert(#{TS.coerce(kc, k, kt)},#{TS.coerce(vc, v, vt)});"
+      end)
+
+    {"{ let mut __map = alloc::collections::BTreeMap::new(); #{assigns} __map }", {:map, kt, vt},
+     c}
   end
 
   # Control flow: `if` / `unless`
@@ -1537,27 +1569,78 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     {"__jam_rt::list_concat(#{ac}, #{bc})", t, ctx2}
   end
 
+  defp do_emit_expr({:fn, _, [{:->, _, [params, body]}]}, ctx) do
+    types =
+      case ctx.expected do
+        {:function, types, _} -> types
+        _ -> List.duplicate(:wide, length(params))
+      end
+
+    vars = bind_clause_param_vars(params, types, ctx.ir)
+
+    signature =
+      Enum.zip_with(params, types, fn {name, _, _}, t ->
+        "#{safe_ident(name)}: #{TS.rust_type(t, ctx.ir)}"
+      end)
+      |> Enum.join(", ")
+
+    captures =
+      for {name, _, scope} <- Macro.prewalker(body),
+          is_atom(scope),
+          Map.has_key?(ctx.vars, name),
+          not Map.has_key?(vars, name),
+          uniq: true do
+        "let #{safe_ident(name)} = #{safe_ident(name)}.clone();"
+      end
+
+    {bc, bt, c} = emit_expr(body, %{ctx | vars: Map.merge(ctx.vars, vars), expected: :any})
+    t = {:function, types, bt}
+
+    code =
+      "{ #{Enum.join(captures, " ")} alloc::rc::Rc::new(move |#{signature}| #{bc}) as #{TS.rust_type(t, ctx.ir)} }"
+
+    {code, t, %{ctx | counter: c.counter}}
+  end
+
+  defp do_emit_expr({{:., _, [callee]}, _, args}, ctx) do
+    {fc, {:function, params, ret}, c} = emit_expr(callee, %{ctx | expected: :any})
+    if length(params) != length(args), do: unsupported!(callee, ctx.ir.file, nil)
+
+    {codes, c} =
+      Enum.map_reduce(Enum.zip(args, params), c, fn {a, t}, c ->
+        {code, at, c} = emit_expr(a, %{c | expected: t})
+        {TS.coerce(code, at, t), c}
+      end)
+
+    {"(#{fc})(#{Enum.join(codes, ", ")})", ret, c}
+  end
+
   # Struct field access `expr.field` (when target is NOT a module alias)
   defp do_emit_expr({{:., _, [target_ast, field_name]}, _, []}, ctx)
        when is_atom(field_name) and not is_atom(target_ast) do
     case resolve_mod(target_ast) do
       nil ->
         {tc, tt, ctx1} = emit_expr(target_ast, %{ctx | expected: :any})
-        ft = TS.field_type(tt, field_name, ctx1.ir)
 
-        access =
-          cond do
-            tt == {:struct, :service_info} and field_name == :code_hash ->
-              "(#{tc}.code_hash.0)"
+        if match?({:map, _, _}, tt) do
+          lower_remote_call(Map, :fetch!, [target_ast, field_name], ctx)
+        else
+          ft = TS.field_type(tt, field_name, ctx1.ir)
 
-            TS.copy_type?(ft) ->
-              "(#{tc}.#{safe_ident(field_name)})"
+          access =
+            cond do
+              tt == {:struct, :service_info} and field_name == :code_hash ->
+                "(#{tc}.code_hash.0)"
 
-            true ->
-              "(#{tc}.#{safe_ident(field_name)}).clone()"
-          end
+              TS.copy_type?(ft) ->
+                "(#{tc}.#{safe_ident(field_name)})"
 
-        {access, ft, ctx1}
+              true ->
+                "(#{tc}.#{safe_ident(field_name)}).clone()"
+            end
+
+          {access, ft, ctx1}
+        end
 
       mod ->
         emit_remote_call(mod, field_name, [], ctx)
@@ -1671,6 +1754,22 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     {stmt, :unit, ctx3}
   end
 
+  defp emit_match_assignment({:%{}, _, fields}, rhs, ctx, _) do
+    {code, {:map, kt, vt}, c} = emit_expr(rhs, %{ctx | expected: :any})
+    {tmp, c} = fresh_var("map", c)
+
+    {stmts, c} =
+      Enum.map_reduce(fields, c, fn {key, pattern}, c ->
+        {kc, k, c} = emit_expr(key, %{c | expected: kt})
+        {pat, vars} = emit_pattern(pattern, vt, c)
+
+        {"let Some(#{pat}) = #{tmp}.get(&(#{TS.coerce(kc, k, kt)})).cloned() else { panic!() };",
+         %{c | vars: Map.merge(c.vars, vars)}}
+      end)
+
+    {"let #{tmp} = #{code}; " <> Enum.join(stmts, " "), :unit, c}
+  end
+
   defp emit_match_assignment(pat_ast, rhs, ctx, _as_expr?) do
     {rc, rt, ctx1} = emit_expr(rhs, %{ctx | expected: :any})
     {pat_str, bound_vars} = emit_pattern(pat_ast, rt, ctx1)
@@ -1757,7 +1856,21 @@ defmodule JamixirSDK.Compiler.RustCodegen do
           Enum.reduce(clauses, {[], :any, ctx1}, fn {:->, _, [[pat_with_guard], body]},
                                                     {acc, cur_t, c} ->
             {pat_ast, guard_ast} = split_when(pat_with_guard)
-            {pat_str, bound_vars} = emit_case_pattern(pat_ast, st, unwrap_option_vars?, c)
+
+            {pat_str, bound_vars, guard_ast} =
+              case pat_ast do
+                {:^, meta, [var]} ->
+                  tmp = {:__pinned_value, meta, nil}
+                  eq = {:==, meta, [tmp, var]}
+
+                  {"__pinned_value", %{__pinned_value: st},
+                   if(guard_ast, do: {:and, meta, [eq, guard_ast]}, else: eq)}
+
+                _ ->
+                  {pat, vars} = emit_case_pattern(pat_ast, st, unwrap_option_vars?, c)
+                  {pat, vars, guard_ast}
+              end
+
             c_body = %{c | vars: Map.merge(c.vars, bound_vars), expected: ctx.expected}
 
             guard_str =
@@ -2135,6 +2248,9 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     {"if #{fc} {\n#{indent(inner_code, 4)}\n}", body_t, %{ctx1 | counter: ctx2.counter}}
   end
 
+  defp iter_elem_type({:map, k, v}), do: {:tuple, [k, v]}
+  defp iter_elem_type({:set, t}), do: t
+  defp iter_elem_type(:bytes), do: :u8
   defp iter_elem_type({:list, inner}), do: inner
   defp iter_elem_type({:range, inner}), do: inner
   defp iter_elem_type(_), do: :any
@@ -2168,6 +2284,100 @@ defmodule JamixirSDK.Compiler.RustCodegen do
 
   defp lower_remote_call(mod, fun, args, ctx) when mod in [Codec, JamixirSDK.Codec] do
     emit_codec_call(fun, args, ctx)
+  end
+
+  defp lower_remote_call(Access, :get, args, ctx), do: lower_remote_call(Map, :get, args, ctx)
+
+  defp lower_remote_call(Map, op, [map, key | rest], ctx)
+       when op in [:get, :fetch!, :has_key?, :delete, :put, :update] do
+    {mc, {:map, kt, vt}, c} = emit_expr(map, %{ctx | expected: :any})
+    {kc, ka, c} = emit_expr(key, %{c | expected: kt})
+    k = TS.coerce(kc, ka, kt)
+    prefix = "let mut __m = #{mc}; let __k = #{k};"
+
+    {code, t, c} =
+      case {op, rest} do
+        {:get, []} ->
+          {"__m.get(&__k).cloned()", {:option, vt}, c}
+
+        {:get, [default]} ->
+          {d, dt, c} = emit_expr(default, %{c | expected: vt})
+          {"__m.get(&__k).cloned().unwrap_or(#{TS.coerce(d, dt, vt)})", vt, c}
+
+        {:fetch!, []} ->
+          {"__m.get(&__k).unwrap().clone()", vt, c}
+
+        {:has_key?, []} ->
+          {"__m.contains_key(&__k)", :bool, c}
+
+        {:delete, []} ->
+          {"__m.remove(&__k); __m", {:map, kt, vt}, c}
+
+        {:put, [value]} ->
+          {v, va, c} = emit_expr(value, %{c | expected: vt})
+
+          {"__m.insert(__k,#{TS.coerce(v, va, vt)}); __m",
+           {:map, TS.unify(kt, ka), if(vt == :any, do: va, else: vt)}, c}
+
+        {:update, [default, {:fn, _, [{:->, _, [[arg], body]}]}]} ->
+          {d, dt, c} = emit_expr(default, %{c | expected: vt})
+          {pat, vars} = emit_pattern(arg, vt, c)
+          {bc, bt, _} = emit_expr(body, %{c | expected: vt, vars: Map.merge(c.vars, vars)})
+
+          {"let __default = #{TS.coerce(d, dt, vt)}; let __v = match __m.remove(&__k) { Some(#{pat}) => #{TS.coerce(bc, bt, vt)}, None => __default }; __m.insert(__k,__v); __m",
+           {:map, kt, vt}, c}
+      end
+
+    {"{ #{prefix} #{code} }", t, c}
+  end
+
+  defp lower_remote_call(Map, op, [map], ctx) when op in [:keys, :values, :to_list] do
+    {mc, {:map, k, v}, c} = emit_expr(map, %{ctx | expected: :any})
+
+    {method, t} =
+      case op do
+        :keys -> {"into_keys", k}
+        :values -> {"into_values", v}
+        :to_list -> {"into_iter", {:tuple, [k, v]}}
+      end
+
+    {"(#{mc}).#{method}().collect::<Vec<_>>()", {:list, t}, c}
+  end
+
+  defp lower_remote_call(Keyword, :get, [list, key | default], ctx) do
+    {lc, {:list, {:tuple, [kt, vt]}}, c} = emit_expr(list, %{ctx | expected: :any})
+    {kc, _, c} = emit_expr(key, %{c | expected: kt})
+    code = "(#{lc}).into_iter().find(|(k,_)| *k == #{kc}).map(|(_,v)|v)"
+    optional_default(code, vt, default, c)
+  end
+
+  defp lower_remote_call(MapSet, :new, [list], ctx) do
+    {lc, lt, c} = emit_expr(list, %{ctx | expected: :any})
+
+    {"(#{lc}).into_iter().collect::<alloc::collections::BTreeSet<_>>()",
+     {:set, iter_elem_type(lt)}, c}
+  end
+
+  defp lower_remote_call(MapSet, op, [set | rest], ctx) do
+    {sc, {:set, t}, c} = emit_expr(set, %{ctx | expected: :any})
+
+    case {op, rest} do
+      {:size, []} ->
+        {"(#{sc}).len() as u64", :u64, c}
+
+      {:to_list, []} ->
+        {"(#{sc}).into_iter().collect::<Vec<_>>()", {:list, t}, c}
+
+      {op, [key]} ->
+        {kc, kt, c} = emit_expr(key, %{c | expected: t})
+        k = TS.coerce(kc, kt, t)
+
+        case op do
+          :member? -> {"(#{sc}).contains(&(#{k}))", :bool, c}
+          :put -> {"{ let mut s = #{sc}; s.insert(#{k}); s }", {:set, t}, c}
+          :delete -> {"{ let mut s = #{sc}; s.remove(&(#{k})); s }", {:set, t}, c}
+        end
+    end
   end
 
   defp lower_remote_call(:erlang, :byte_size, args, ctx),
@@ -2276,6 +2486,13 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     raise JamCompileError,
       file: ctx.ir.file,
       message: "Unsupported remote call `#{inspect(mod)}.#{fun}/#{length(args)}` in JAM PVM code."
+  end
+
+  defp optional_default(code, t, [], c), do: {code, {:option, t}, c}
+
+  defp optional_default(code, t, [default], c) do
+    {d, dt, c} = emit_expr(default, %{c | expected: t})
+    {"(#{code}).unwrap_or(#{TS.coerce(d, dt, t)})", t, c}
   end
 
   # --- Storage Calls ---
@@ -3184,9 +3401,35 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     emit_bytes_call(:slice, [bin_ast, off_ast, len_ast], ctx)
   end
 
+  defp emit_local_call(:map_size, args, meta, ctx), do: emit_local_call(:length, args, meta, ctx)
+
   defp emit_local_call(:length, [list_ast], _meta, ctx) do
     {lc, _lt, ctx1} = emit_expr(list_ast, %{ctx | expected: :any})
     {"((#{lc}).len() as u64)", :u64, ctx1}
+  end
+
+  defp emit_local_call(:in, [value, enum], _, ctx) do
+    {vc, vt, c} = emit_expr(value, %{ctx | expected: :any})
+    {ec, et, c} = emit_expr(enum, %{c | expected: {:list, vt}})
+    {"(#{ec}).contains(&(#{TS.coerce(vc, vt, iter_elem_type(et))}))", :bool, c}
+  end
+
+  defp emit_local_call(op, [arg], _, ctx)
+       when op in [:is_binary, :is_integer, :is_list, :is_tuple, :is_map, :is_boolean, :is_atom] do
+    {code, t, c} = emit_expr(arg, %{ctx | expected: :any})
+
+    value =
+      case op do
+        :is_binary -> TS.bytes_like?(t)
+        :is_integer -> TS.int_type?(t)
+        :is_list -> match?({:list, _}, t)
+        :is_tuple -> match?({:tuple, _}, t)
+        :is_map -> match?({:map, _, _}, t)
+        :is_boolean -> t == :bool
+        :is_atom -> t in [:atom, :bool, :unit]
+      end
+
+    {"{ let _ = #{code}; #{value} }", :bool, c}
   end
 
   defp emit_local_call(:is_nil, [expr_ast], _meta, ctx) do
@@ -3295,7 +3538,43 @@ defmodule JamixirSDK.Compiler.RustCodegen do
 
         arg_codes = Enum.map(arg_pairs, &elem(&1, 0))
         rname = rust_function_name(ctx.ir.kind, name, length(args))
-        {"#{rname}(#{Enum.join(arg_codes, ", ")})", ret_t, ctx_final}
+        # Specialize unary type dispatch at the call site for mixed argument types.
+        func = Enum.find(ctx.ir.functions, &({&1.name, &1.arity} == key))
+
+        if length(args) == 1 and
+             Enum.any?(func.clauses, fn clause ->
+               match?(
+                 [{op, _, [_]}]
+                 when op in [
+                        :is_integer,
+                        :is_binary,
+                        :is_list,
+                        :is_map,
+                        :is_tuple,
+                        :is_atom,
+                        :is_boolean
+                      ],
+                 clause.guards
+               )
+             end) and elem(hd(arg_pairs), 1) != hd(param_types) do
+          [{code, type}] = arg_pairs
+
+          body =
+            emit_multi_clause_body(
+              func.clauses,
+              [{"__value", type}],
+              ret_t,
+              ctx.ir,
+              ctx.phase,
+              ctx.fn_sigs,
+              func,
+              ctx.gp
+            )
+
+          {"{ let __value = #{code}; #{body} }", ret_t, ctx_final}
+        else
+          {"#{rname}(#{Enum.join(arg_codes, ", ")})", ret_t, ctx_final}
+        end
 
       :error ->
         raise JamCompileError,

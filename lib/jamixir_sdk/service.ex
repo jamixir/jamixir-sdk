@@ -114,7 +114,7 @@ defmodule JamixirSDK.Service do
           nil -> body[:do]
         end
 
-      resolved_body = inline_module_attrs(source, env.module)
+      resolved_body = inline_module_attrs(source, env.module) |> JamixirSDK.Helpers.resolve(env)
       resolved_guards = Enum.map(guards, &inline_module_attrs(&1, env.module))
 
       clause = %ClauseSpec{
@@ -149,7 +149,7 @@ defmodule JamixirSDK.Service do
     enums = Map.new(enums_list, &{&1.name, &1})
     storage = Map.new(storage_list, &{&1.name, &1})
 
-    functions = group_clauses(raw_clauses, raw_specs)
+    functions = group_clauses(raw_clauses, raw_specs) ++ JamixirSDK.Helpers.linked(mod)
 
     has_refine = Enum.any?(functions, &(&1.name == :refine and &1.arity == 2))
     has_accumulate = Enum.any?(functions, &(&1.name == :accumulate and &1.arity == 2))
@@ -317,6 +317,7 @@ defmodule JamixirSDK.Service do
     specs_map = parse_specs(raw_specs)
 
     raw_clauses
+    |> Enum.flat_map(&expand_defaults/1)
     |> Enum.reduce([], fn {kind, name, arity, file, line, clause}, acc ->
       key = {name, arity}
 
@@ -340,6 +341,31 @@ defmodule JamixirSDK.Service do
       end
     end)
     |> Enum.map(&elem(&1, 1))
+  end
+
+  defp expand_defaults({kind, name, arity, file, line, clause}) do
+    defaults = for {{:\\, _, [_, v]}, i} <- Enum.with_index(clause.args), do: {i, v}
+
+    args =
+      Enum.map(clause.args, fn
+        {:\\, _, [var, _]} -> var
+        arg -> arg
+      end)
+
+    full = {kind, name, arity, file, line, %{clause | args: args}}
+
+    wrappers =
+      for n <- 1..length(defaults)//1 do
+        omitted = defaults |> Enum.take(-n) |> Map.new()
+        vars = Enum.with_index(args, fn _, i -> {:"__arg#{i}", [line: line], nil} end)
+        passed = for {var, i} <- Enum.with_index(vars), not Map.has_key?(omitted, i), do: var
+        call = Enum.with_index(vars, fn var, i -> Map.get(omitted, i, var) end)
+
+        {kind, name, arity - n, file, line,
+         %ClauseSpec{args: passed, guards: [], line: line, body: {name, [line: line], call}}}
+      end
+
+    [full | wrappers]
   end
 
   @doc false

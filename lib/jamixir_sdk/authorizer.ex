@@ -78,7 +78,10 @@ defmodule JamixirSDK.Authorizer do
           nil -> body[:do]
         end
 
-      resolved_body = JamixirSDK.Service.inline_module_attrs(source, env.module)
+      resolved_body =
+        JamixirSDK.Service.inline_module_attrs(source, env.module)
+        |> JamixirSDK.Helpers.resolve(env)
+
       resolved_guards = Enum.map(guards, &JamixirSDK.Service.inline_module_attrs(&1, env.module))
 
       clause = %ClauseSpec{
@@ -110,7 +113,9 @@ defmodule JamixirSDK.Authorizer do
 
     schemas = Map.new(schemas_list, &{&1.name, &1})
     enums = Map.new(enums_list, &{&1.name, &1})
-    functions = JamixirSDK.Service.group_clauses(raw_clauses, raw_specs)
+
+    functions =
+      JamixirSDK.Service.group_clauses(raw_clauses, raw_specs) ++ JamixirSDK.Helpers.linked(mod)
 
     unless Enum.any?(functions, &(&1.name == :is_authorized and &1.arity == 1)) do
       raise JamixirSDK.CompileError,

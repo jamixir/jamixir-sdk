@@ -83,40 +83,116 @@ defmodule JamixirSDK.Compiler.TypeSystem do
   @doc "Maps an internal compiler type to its exact Rust type expression."
   def rust_type(type, %ModuleIR{} = ir) do
     case type do
-      :u8 -> "u8"
-      :u16 -> "u16"
-      :u32 -> "u32"
-      :u64 -> "u64"
-      :i64 -> "i64"
-      :wide -> "i128"
-      :usize -> "usize"
-      :bool -> "bool"
-      :unit -> "()"
-      :atom -> "&'static [u8]"
-      :bytes -> "Vec<u8>"
-      :hash32 -> "[u8; 32]"
-      :sig64 -> "[u8; 64]"
-      :memo -> "[u8; 128]"
-      {:fixed_bytes, n} -> "[u8; #{n}]"
-      {:option, inner} -> "Option<#{rust_type(inner, ir)}>"
-      {:list, inner} -> "Vec<#{rust_type(inner, ir)}>"
-      {:range, inner} -> "core::ops::RangeInclusive<#{rust_type(inner, ir)}>"
-      {:tuple, items} -> "(#{Enum.map_join(items, ", ", &rust_type(&1, ir))})"
-      {:result, ok_t, err_t} -> "Result<#{rust_type(ok_t, ir)}, #{rust_type(err_t, ir)}>"
-      {:struct, :refine_ctx} -> "__jam_rt::RefineCtx"
-      {:struct, :accumulate_ctx} -> "__jam_rt::AccumulateCtx"
-      {:struct, :authorize_ctx} -> "__jam_rt::AuthorizeCtx"
-      {:struct, :work_item} -> "__jam_rt::ElixirWorkItem"
-      {:struct, :transfer} -> "__jam_rt::ElixirTransfer"
-      {:struct, :service_info} -> "jam_types::ServiceInfo"
-      {:struct, name} -> Map.fetch!(ir.schemas, name).rust_name
-      {:enum, :accumulate_item} -> "__jam_rt::ElixirAccumulateItem"
-      {:enum, :work_error} -> "jam_types::WorkError"
-      {:enum, :api_error} -> "jam_pvm_common::ApiError"
-      {:enum, :math_error} -> "__jam_rt::MathError"
-      {:enum, :decode_error} -> "__jam_rt::DecodeError"
-      {:enum, name} -> Map.fetch!(ir.enums, name).rust_name
-      :any -> "u64"
+      :u8 ->
+        "u8"
+
+      :u16 ->
+        "u16"
+
+      :u32 ->
+        "u32"
+
+      :u64 ->
+        "u64"
+
+      :i64 ->
+        "i64"
+
+      :wide ->
+        "i128"
+
+      :usize ->
+        "usize"
+
+      :bool ->
+        "bool"
+
+      :unit ->
+        "()"
+
+      :atom ->
+        "&'static [u8]"
+
+      :bytes ->
+        "Vec<u8>"
+
+      :hash32 ->
+        "[u8; 32]"
+
+      :sig64 ->
+        "[u8; 64]"
+
+      :memo ->
+        "[u8; 128]"
+
+      {:fixed_bytes, n} ->
+        "[u8; #{n}]"
+
+      {:option, inner} ->
+        "Option<#{rust_type(inner, ir)}>"
+
+      {:map, k, v} ->
+        "alloc::collections::BTreeMap<#{rust_type(k, ir)}, #{rust_type(v, ir)}>"
+
+      {:set, t} ->
+        "alloc::collections::BTreeSet<#{rust_type(t, ir)}>"
+
+      {:function, args, ret} ->
+        "alloc::rc::Rc<dyn Fn(#{Enum.map_join(args, ", ", &rust_type(&1, ir))}) -> #{rust_type(ret, ir)}>"
+
+      {:list, inner} ->
+        "Vec<#{rust_type(inner, ir)}>"
+
+      {:range, inner} ->
+        "core::ops::RangeInclusive<#{rust_type(inner, ir)}>"
+
+      {:tuple, items} ->
+        "(#{Enum.map_join(items, ", ", &rust_type(&1, ir))})"
+
+      {:result, ok_t, err_t} ->
+        "Result<#{rust_type(ok_t, ir)}, #{rust_type(err_t, ir)}>"
+
+      {:struct, :refine_ctx} ->
+        "__jam_rt::RefineCtx"
+
+      {:struct, :accumulate_ctx} ->
+        "__jam_rt::AccumulateCtx"
+
+      {:struct, :authorize_ctx} ->
+        "__jam_rt::AuthorizeCtx"
+
+      {:struct, :work_item} ->
+        "__jam_rt::ElixirWorkItem"
+
+      {:struct, :transfer} ->
+        "__jam_rt::ElixirTransfer"
+
+      {:struct, :service_info} ->
+        "jam_types::ServiceInfo"
+
+      {:struct, name} ->
+        Map.fetch!(ir.schemas, name).rust_name
+
+      {:enum, :accumulate_item} ->
+        "__jam_rt::ElixirAccumulateItem"
+
+      {:enum, :work_error} ->
+        "jam_types::WorkError"
+
+      {:enum, :api_error} ->
+        "jam_pvm_common::ApiError"
+
+      {:enum, :math_error} ->
+        "__jam_rt::MathError"
+
+      {:enum, :decode_error} ->
+        "__jam_rt::DecodeError"
+
+      {:enum, name} ->
+        Map.fetch!(ir.enums, name).rust_name
+
+      :any ->
+        "u64"
     end
   end
 

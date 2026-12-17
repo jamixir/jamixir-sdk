@@ -176,3 +176,27 @@ warning and has a conservative limit of one nested call per KiB on both runtimes
 The BLAKE2b chain probe succeeds at depth 128 and fails at 129 with the default.
 Actual stack usage varies by function. Large frames or mutual recursion can run
 out earlier. Prefer bounded reductions for large inputs.
+
+## Sharing service code
+
+Declare helper modules with `use JamixirSDK.Helpers`. A service can import
+their public functions or call them by module name. Their code is compiled
+and validated with the service. Use `schema` for serialized records.
+An arbitrary project `defstruct` has no JAM wire layout.
+
+```elixir
+defmodule Pricing do
+  use JamixirSDK.Helpers
+  def double(n), do: n * 2
+end
+
+defmodule Receipt do
+  use JamixirSDK.Service
+
+  @impl true
+  def refine(_ctx, payload) do
+    <<n::little-64>> = payload
+    Pricing.double(n) |> Bytes.from_u64_le()
+  end
+end
+```
