@@ -20,6 +20,7 @@ defmodule JamixirSDK.Compiler.RustCodegen do
 
   alias JamixirSDK.Compiler.TypeSystem, as: TS
 
+  @stepped_range elem(quote(do: 1..3//2), 0)
   @rust_keywords MapSet.new(~w(
     as async await break const continue crate dyn else enum extern false fn for if impl in let
     loop match mod move mut pub ref return self Self static struct super trait true type unsafe
@@ -1281,7 +1282,7 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     emit_bitstring_construction(segments, ctx)
   end
 
-  defp do_emit_expr({:"..//", _, [a, b, step]}, ctx) do
+  defp do_emit_expr({@stepped_range, _, [a, b, step]}, ctx) do
     {x, _, c} = emit_expr(a, %{ctx | expected: :any})
     {y, _, c} = emit_expr(b, %{c | expected: :any})
     {z, _, c} = emit_expr(step, %{c | expected: :any})

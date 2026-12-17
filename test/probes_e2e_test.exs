@@ -6,6 +6,10 @@ defmodule JamixirSDK.ProbesE2ETest do
   @opts [work_dir: "_build/jam_probes", out_dir: "_build/probe_artifacts"]
 
   test "each supported probe agrees byte for byte or fails on both machines" do
+    for {name, _, _, _, _} = probe <- Probes.all(), Map.has_key?(Probes.refusals(), name) do
+      assert_raise JamixirSDK.CompileError, fn -> Probes.compile!(probe) end
+    end
+
     probes =
       for {name, _, _, _, payloads} = probe <- Probes.all(),
           not Map.has_key?(Probes.refusals(), name) do
