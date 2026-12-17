@@ -32,7 +32,7 @@ defmodule JamixirSDK.MixProject do
       licenses: ["AGPL-3.0-or-later"],
       links: %{"GitHub" => @source_url},
       files:
-        ~w(lib native/jam_builder/Cargo.toml native/jam_builder/Cargo.lock native/jam_builder/rust-toolchain.toml native/jam_builder/guest-*.lock native/jam_builder/src docs mix.exs README.md LICENSE)
+        ~w(lib priv/pvm.py scripts/install-pvm.sh native/jam_builder/Cargo.toml native/jam_builder/Cargo.lock native/jam_builder/rust-toolchain.toml native/jam_builder/guest-*.lock native/jam_builder/src docs mix.exs README.md LICENSE)
     ]
   end
 

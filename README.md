@@ -101,6 +101,26 @@ All 8 examples compile to GP v0.8.1 `.jam` blobs via `mix jam.build` and have be
 - Elixir `~> 1.17` and Erlang/OTP 27 or later (required for `:json`)
 - Rust 1.97.1 with `rust-src` (`rustup toolchain install 1.97.1 --profile minimal --component rust-src`)
 
+## Testing the compiled program
+
+Run `mix test` for BEAM tests. The simulator exposes the configured gas balance and
+does not estimate instruction costs. For measured gas, run `scripts/install-pvm.sh`
+on macOS arm64, then `mix test.e2e` with Python 3 and Rust installed. On other hosts
+set `JAMIXIR_PVM_LIB` to an equivalent JIP-9 shared library. Every invocation prints
+its outcome and gas consumption, including host charges.
+
+```elixir
+{:ok, build} = JamixirSDK.Builder.build(CounterService)
+sim = JamixirSDK.Simulator.new(CounterService)
+payload = CounterService.encode(:action, {:increment, 1})
+result = JamixirSDK.PVM.run(build, sim, :refine, payload)
+JamixirSDK.PVM.assert_gas_below(result, 100_000)
+```
+
+The test host supports gas, heap growth, protocol parameters, entropy, authorization,
+accumulation inputs, local storage, checkpoints, funded deferred transfers and yield.
+Unhandled calls fail the test. It uses isolated service state and the tiny network parameters.
+
 ## CLI Tasks
 
 | Command | Description |
