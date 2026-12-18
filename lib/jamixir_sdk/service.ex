@@ -37,6 +37,7 @@ defmodule JamixirSDK.Service do
 
   ## Options
 
+  - `stack:` — stack bytes, a multiple of 4096 (default 4194304, at most 16773120). Pending calls to service and helper functions are limited to one per 4096 bytes; a function calling itself in tail position runs as a loop and does not count.
   - `name:` — human-readable metadata name baked into the `.jam` blob (defaults to module basename)
   - `version:` — semver string for blob metadata (default `"0.1.0"`)
   - `license:` — SPDX license for blob metadata (default `"AGPL-3.0-or-later"`)
@@ -87,6 +88,8 @@ defmodule JamixirSDK.Service do
       Module.register_attribute(__MODULE__, :jam_storage, accumulate: true)
       Module.register_attribute(__MODULE__, :jam_clauses, accumulate: true)
 
+      import Kernel, except: [def: 2, defp: 2]
+      import JamixirSDK.Compiler.Definition, only: [def: 2, defp: 2]
       @jam_opts unquote(opts)
       @on_definition {JamixirSDK.Service, :__on_definition__}
       @before_compile JamixirSDK.Service
@@ -105,7 +108,13 @@ defmodule JamixirSDK.Service do
              :encode,
              :decode
            ] do
-      resolved_body = inline_module_attrs(body[:do], env.module)
+      source =
+        case Module.get_attribute(env.module, :jam_source) do
+          {ast} -> ast
+          nil -> body[:do]
+        end
+
+      resolved_body = inline_module_attrs(source, env.module) |> JamixirSDK.Helpers.resolve(env)
       resolved_guards = Enum.map(guards, &inline_module_attrs(&1, env.module))
 
       clause = %ClauseSpec{
@@ -140,7 +149,7 @@ defmodule JamixirSDK.Service do
     enums = Map.new(enums_list, &{&1.name, &1})
     storage = Map.new(storage_list, &{&1.name, &1})
 
-    functions = group_clauses(raw_clauses, raw_specs)
+    functions = group_clauses(raw_clauses, raw_specs) ++ JamixirSDK.Helpers.linked(mod)
 
     has_refine = Enum.any?(functions, &(&1.name == :refine and &1.arity == 2))
     has_accumulate = Enum.any?(functions, &(&1.name == :accumulate and &1.arity == 2))
@@ -223,15 +232,6 @@ defmodule JamixirSDK.Service do
     uses_ed25519 = uses_crypto_fn?(functions, [:ed25519_verify])
     uses_sha256 = uses_crypto_fn?(functions, [:sha256, :sha256d])
 
-    # Default PolkaVM stack is 8 KiB; Ed25519 verification or large multi-handler
-    # services need a larger stack (64 KiB) to avoid page faults in PVM.
-    default_stack =
-      if uses_ed25519 or length(functions) >= 8 do
-        65_536
-      else
-        nil
-      end
-
     ir = %ModuleIR{
       module: mod,
       name: Keyword.get(opts, :name, mod_name),
@@ -249,11 +249,12 @@ defmodule JamixirSDK.Service do
       uses_crypto: uses_crypto?(functions),
       uses_ed25519: uses_ed25519,
       uses_sha256: uses_sha256,
-      min_stack_size: Keyword.get(opts, :min_stack_size, default_stack)
+      min_stack_size: JamixirSDK.Runtime.stack(opts)
     }
 
     # Compile-time validation — catch BEAM-only / invalid-phase constructs early!
     JamixirSDK.Compiler.Validator.validate!(ir)
+    JamixirSDK.Compiler.RustCodegen.generate(ir)
 
     registry = %{schemas: schemas, enums: enums}
     escaped_ir = Macro.escape(ir)
@@ -316,6 +317,7 @@ defmodule JamixirSDK.Service do
     specs_map = parse_specs(raw_specs)
 
     raw_clauses
+    |> Enum.flat_map(&expand_defaults/1)
     |> Enum.reduce([], fn {kind, name, arity, file, line, clause}, acc ->
       key = {name, arity}
 
@@ -339,6 +341,31 @@ defmodule JamixirSDK.Service do
       end
     end)
     |> Enum.map(&elem(&1, 1))
+  end
+
+  defp expand_defaults({kind, name, arity, file, line, clause}) do
+    defaults = for {{:\\, _, [_, v]}, i} <- Enum.with_index(clause.args), do: {i, v}
+
+    args =
+      Enum.map(clause.args, fn
+        {:\\, _, [var, _]} -> var
+        arg -> arg
+      end)
+
+    full = {kind, name, arity, file, line, %{clause | args: args}}
+
+    wrappers =
+      for n <- 1..length(defaults)//1 do
+        omitted = defaults |> Enum.take(-n) |> Map.new()
+        vars = Enum.with_index(args, fn _, i -> {:"__arg#{i}", [line: line], nil} end)
+        passed = for {var, i} <- Enum.with_index(vars), not Map.has_key?(omitted, i), do: var
+        call = Enum.with_index(vars, fn var, i -> Map.get(omitted, i, var) end)
+
+        {kind, name, arity - n, file, line,
+         %ClauseSpec{args: passed, guards: [], line: line, body: {name, [line: line], call}}}
+      end
+
+    [full | wrappers]
   end
 
   @doc false

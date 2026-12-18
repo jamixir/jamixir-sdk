@@ -53,6 +53,8 @@ defmodule JamixirSDK.Authorizer do
       Module.register_attribute(__MODULE__, :jam_enums, accumulate: true)
       Module.register_attribute(__MODULE__, :jam_clauses, accumulate: true)
 
+      import Kernel, except: [def: 2, defp: 2]
+      import JamixirSDK.Compiler.Definition, only: [def: 2, defp: 2]
       @jam_opts unquote(opts)
       @on_definition {JamixirSDK.Authorizer, :__on_definition__}
       @before_compile JamixirSDK.Authorizer
@@ -70,7 +72,16 @@ defmodule JamixirSDK.Authorizer do
              :encode,
              :decode
            ] do
-      resolved_body = JamixirSDK.Service.inline_module_attrs(body[:do], env.module)
+      source =
+        case Module.get_attribute(env.module, :jam_source) do
+          {ast} -> ast
+          nil -> body[:do]
+        end
+
+      resolved_body =
+        JamixirSDK.Service.inline_module_attrs(source, env.module)
+        |> JamixirSDK.Helpers.resolve(env)
+
       resolved_guards = Enum.map(guards, &JamixirSDK.Service.inline_module_attrs(&1, env.module))
 
       clause = %ClauseSpec{
@@ -102,7 +113,9 @@ defmodule JamixirSDK.Authorizer do
 
     schemas = Map.new(schemas_list, &{&1.name, &1})
     enums = Map.new(enums_list, &{&1.name, &1})
-    functions = JamixirSDK.Service.group_clauses(raw_clauses, raw_specs)
+
+    functions =
+      JamixirSDK.Service.group_clauses(raw_clauses, raw_specs) ++ JamixirSDK.Helpers.linked(mod)
 
     unless Enum.any?(functions, &(&1.name == :is_authorized and &1.arity == 1)) do
       raise JamixirSDK.CompileError,
@@ -120,6 +133,7 @@ defmodule JamixirSDK.Authorizer do
       name: Keyword.get(opts, :name, mod_name),
       crate_name: crate_name,
       kind: :authorizer,
+      min_stack_size: JamixirSDK.Runtime.stack(opts),
       file: env.file,
       version: Keyword.get(opts, :version, "0.1.0"),
       license: Keyword.get(opts, :license, "AGPL-3.0-or-later"),
@@ -135,6 +149,7 @@ defmodule JamixirSDK.Authorizer do
     }
 
     JamixirSDK.Compiler.Validator.validate!(ir)
+    JamixirSDK.Compiler.RustCodegen.generate(ir)
 
     registry = %{schemas: schemas, enums: enums}
     escaped_ir = Macro.escape(ir)

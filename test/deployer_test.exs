@@ -239,10 +239,10 @@ defmodule JamixirSDK.DeployerTest do
         {:ok, written} = JamixirSDK.Compiler.CrateWriter.write_crate(ir, tmp_dir, gp: "0.8.0")
         cargo = File.read!(written.manifest_path)
 
-        assert cargo =~ ~s|jam-pvm-common = { version = "0.1.29"|
-        assert cargo =~ ~s|jam-types = { version = "0.1.29"|
-        assert cargo =~ ~s|polkavm-derive = { version = "0.37.0"|
-        assert cargo =~ ~s|package = "jam-codec", version = "0.1.1"|
+        assert cargo =~ ~s|jam-pvm-common = { version = "=0.1.29"|
+        assert cargo =~ ~s|jam-types = { version = "=0.1.29"|
+        assert cargo =~ ~s|polkavm-derive = { version = "=0.37.0"|
+        assert cargo =~ ~s|package = "jam-codec", version = "=0.1.1"|
         assert written.rust_source =~ "GP v0.8.0"
         assert written.rust_source =~ "to_supervisor: false"
       after

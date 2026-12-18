@@ -5,6 +5,10 @@ defmodule JamixirSDK.MixProject do
   @source_url "https://github.com/jamixir/jamixir-sdk"
 
   def project do
+    if String.to_integer(System.otp_release()) < 27 do
+      Mix.raise("JamixirSDK requires Erlang/OTP 27 or later for :json. Please upgrade Erlang.")
+    end
+
     [
       app: :jamixir_sdk,
       version: @version,
@@ -28,7 +32,7 @@ defmodule JamixirSDK.MixProject do
       licenses: ["AGPL-3.0-or-later"],
       links: %{"GitHub" => @source_url},
       files:
-        ~w(lib native/jam_builder/Cargo.toml native/jam_builder/Cargo.lock native/jam_builder/src docs mix.exs README.md LICENSE)
+        ~w(lib priv/pvm.py scripts/install-pvm.sh native/jam_builder/Cargo.toml native/jam_builder/Cargo.lock native/jam_builder/rust-toolchain.toml native/jam_builder/guest-*.lock native/jam_builder/src docs mix.exs README.md LICENSE)
     ]
   end
 
@@ -54,13 +58,19 @@ defmodule JamixirSDK.MixProject do
       source_ref: "v#{@version}",
       extras: [
         "README.md": [title: "Overview"],
+        "docs/LANGUAGE.md": [title: "Elixir language support"],
         "docs/TUTORIAL.md": [title: "End-to-End Tutorial"],
         "docs/HOST_CALLS.md": [title: "Host Calls Reference"],
         "docs/ARCHITECTURE.md": [title: "System Architecture"],
         LICENSE: [title: "License"]
       ],
       groups_for_extras: [
-        Guides: ["docs/TUTORIAL.md", "docs/HOST_CALLS.md", "docs/ARCHITECTURE.md"]
+        Guides: [
+          "docs/TUTORIAL.md",
+          "docs/LANGUAGE.md",
+          "docs/HOST_CALLS.md",
+          "docs/ARCHITECTURE.md"
+        ]
       ],
       groups_for_modules: [
         "Service & Authorizer DSL": [
@@ -157,6 +167,8 @@ defmodule JamixirSDK.MixProject do
   end
 
   defp mermaid_config(_), do: ""
+
+  def cli, do: [preferred_envs: ["test.e2e": :test, "test.unit": :test]]
 
   defp aliases do
     [

@@ -84,6 +84,10 @@ defmodule Mix.Tasks.Jam.New do
       use Mix.Project
 
       def project do
+        if String.to_integer(System.otp_release()) < 27 do
+          Mix.raise("JamixirSDK requires Erlang/OTP 27 or later for :json. Please upgrade Erlang.")
+        end
+
         [
           app: :#{app_name},
           version: "0.1.0",
@@ -218,6 +222,8 @@ defmodule Mix.Tasks.Jam.New do
     # #{mod_name}
 
     A Polkadot JAM service written in pure Elixir with [JamixirSDK](https://github.com/jamixir/jamixir-sdk) (GP v0.8.1).
+
+    Requires Elixir 1.17 or later and Erlang/OTP 27 or later.
 
     ## Commands
 

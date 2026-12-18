@@ -32,6 +32,24 @@ jobs:
       - name: Build HexDocs with warnings as errors
         run: mix docs --warnings-as-errors
 
+  pvm:
+    name: Rust builds and Jamixir PVM parity
+    # The pinned JIP-9 release ships for Darwin arm64.
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27.3"
+          elixir-version: "1.18.4"
+      - name: Install pinned Rust compiler and rust-src
+        run: rustup toolchain install 1.97.1 --profile minimal --component rust-src
+      - name: Install and verify jamixir-pvm
+        run: scripts/install-pvm.sh
+      - run: mix deps.get
+      - run: mix test.e2e
+
   jamx_web:
     name: JamX Phoenix LiveView Showcase
     runs-on: ubuntu-latest

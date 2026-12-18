@@ -6,7 +6,7 @@ defmodule JamixirSDK.Compiler.TypeSystem do
 
   alias JamixirSDK.Compiler.IR.{EnumSpec, ModuleIR, SchemaSpec}
 
-  @int_types [:u8, :u16, :u32, :u64, :i64, :usize]
+  @int_types [:wide, :u8, :u16, :u32, :u64, :i64, :usize]
 
   @doc "Resolves a user-facing type atom/tuple into an internal canonical compiler type."
   def resolve_type(type, %ModuleIR{} = ir) do
@@ -83,44 +83,122 @@ defmodule JamixirSDK.Compiler.TypeSystem do
   @doc "Maps an internal compiler type to its exact Rust type expression."
   def rust_type(type, %ModuleIR{} = ir) do
     case type do
-      :u8 -> "u8"
-      :u16 -> "u16"
-      :u32 -> "u32"
-      :u64 -> "u64"
-      :i64 -> "i64"
-      :usize -> "usize"
-      :bool -> "bool"
-      :unit -> "()"
-      :bytes -> "Vec<u8>"
-      :hash32 -> "[u8; 32]"
-      :sig64 -> "[u8; 64]"
-      :memo -> "[u8; 128]"
-      {:fixed_bytes, n} -> "[u8; #{n}]"
-      {:option, inner} -> "Option<#{rust_type(inner, ir)}>"
-      {:list, inner} -> "Vec<#{rust_type(inner, ir)}>"
-      {:range, inner} -> "core::ops::RangeInclusive<#{rust_type(inner, ir)}>"
-      {:tuple, items} -> "(#{Enum.map_join(items, ", ", &rust_type(&1, ir))})"
-      {:result, ok_t, err_t} -> "Result<#{rust_type(ok_t, ir)}, #{rust_type(err_t, ir)}>"
-      {:struct, :refine_ctx} -> "__jam_rt::RefineCtx"
-      {:struct, :accumulate_ctx} -> "__jam_rt::AccumulateCtx"
-      {:struct, :authorize_ctx} -> "__jam_rt::AuthorizeCtx"
-      {:struct, :work_item} -> "__jam_rt::ElixirWorkItem"
-      {:struct, :transfer} -> "__jam_rt::ElixirTransfer"
-      {:struct, :service_info} -> "jam_types::ServiceInfo"
-      {:struct, name} -> Map.fetch!(ir.schemas, name).rust_name
-      {:enum, :accumulate_item} -> "__jam_rt::ElixirAccumulateItem"
-      {:enum, :work_error} -> "jam_types::WorkError"
-      {:enum, :api_error} -> "jam_pvm_common::ApiError"
-      {:enum, :math_error} -> "__jam_rt::MathError"
-      {:enum, :decode_error} -> "__jam_rt::DecodeError"
-      {:enum, name} -> Map.fetch!(ir.enums, name).rust_name
-      :any -> "u64"
+      :u8 ->
+        "u8"
+
+      :u16 ->
+        "u16"
+
+      :u32 ->
+        "u32"
+
+      :u64 ->
+        "u64"
+
+      :i64 ->
+        "i64"
+
+      :wide ->
+        "i128"
+
+      :usize ->
+        "usize"
+
+      :bool ->
+        "bool"
+
+      :unit ->
+        "()"
+
+      :atom ->
+        "&'static [u8]"
+
+      :bytes ->
+        "Vec<u8>"
+
+      :hash32 ->
+        "[u8; 32]"
+
+      :sig64 ->
+        "[u8; 64]"
+
+      :memo ->
+        "[u8; 128]"
+
+      {:fixed_bytes, n} ->
+        "[u8; #{n}]"
+
+      {:option, inner} ->
+        "Option<#{rust_type(inner, ir)}>"
+
+      {:map, k, v} ->
+        "alloc::collections::BTreeMap<#{rust_type(k, ir)}, #{rust_type(v, ir)}>"
+
+      {:set, t} ->
+        "alloc::collections::BTreeSet<#{rust_type(t, ir)}>"
+
+      {:function, args, ret} ->
+        "alloc::rc::Rc<dyn Fn(#{Enum.map_join(args, ", ", &rust_type(&1, ir))}) -> #{rust_type(ret, ir)}>"
+
+      {:list, inner} ->
+        "Vec<#{rust_type(inner, ir)}>"
+
+      {:range, inner} ->
+        "core::ops::RangeInclusive<#{rust_type(inner, ir)}>"
+
+      {:tuple, items} ->
+        "(#{Enum.map_join(items, ", ", &rust_type(&1, ir))})"
+
+      {:result, ok_t, err_t} ->
+        "Result<#{rust_type(ok_t, ir)}, #{rust_type(err_t, ir)}>"
+
+      {:struct, :refine_ctx} ->
+        "__jam_rt::RefineCtx"
+
+      {:struct, :accumulate_ctx} ->
+        "__jam_rt::AccumulateCtx"
+
+      {:struct, :authorize_ctx} ->
+        "__jam_rt::AuthorizeCtx"
+
+      {:struct, :work_item} ->
+        "__jam_rt::ElixirWorkItem"
+
+      {:struct, :transfer} ->
+        "__jam_rt::ElixirTransfer"
+
+      {:struct, :service_info} ->
+        "jam_types::ServiceInfo"
+
+      {:struct, name} ->
+        Map.fetch!(ir.schemas, name).rust_name
+
+      {:enum, :accumulate_item} ->
+        "__jam_rt::ElixirAccumulateItem"
+
+      {:enum, :work_error} ->
+        "jam_types::WorkError"
+
+      {:enum, :api_error} ->
+        "jam_pvm_common::ApiError"
+
+      {:enum, :math_error} ->
+        "__jam_rt::MathError"
+
+      {:enum, :decode_error} ->
+        "__jam_rt::DecodeError"
+
+      {:enum, name} ->
+        Map.fetch!(ir.enums, name).rust_name
+
+      :any ->
+        "u64"
     end
   end
 
   @doc "Returns true if the Rust representation implements `Copy`."
   def copy_type?(t)
-      when t in [:u8, :u16, :u32, :u64, :i64, :usize, :bool, :unit, :hash32, :sig64, :memo],
+      when t in [:wide, :u8, :u16, :u32, :u64, :i64, :usize, :bool, :unit, :hash32, :sig64, :memo],
       do: true
 
   def copy_type?({:fixed_bytes, _}), do: true
@@ -162,7 +240,7 @@ defmodule JamixirSDK.Compiler.TypeSystem do
 
   def unify(a, b) when a in @int_types and b in @int_types do
     cond do
-      a == :i64 or b == :i64 -> :i64
+      a in [:i64, :wide] or b in [:i64, :wide] -> :wide
       a == :u64 or b == :u64 -> :u64
       a == :usize or b == :usize -> :u64
       a == :u32 or b == :u32 -> :u32
@@ -185,8 +263,32 @@ defmodule JamixirSDK.Compiler.TypeSystem do
       expected == :any or actual == expected ->
         code
 
+      match?({:tuple, _}, actual) and match?({:tuple, _}, expected) ->
+        fields =
+          Enum.zip(elem(actual, 1), elem(expected, 1))
+          |> Enum.with_index()
+          |> Enum.map_join(", ", fn {{a, b}, i} -> coerce("__fields.#{i}", a, b) end)
+
+        "{ let __fields = #{code}; (#{fields},) }"
+
       expected == :unit ->
         "{ let _ = #{code}; () }"
+
+      match?({:function, _, _}, actual) and match?({:function, _, _}, expected) and
+          length(elem(actual, 1)) == length(elem(expected, 1)) ->
+        {:function, from_args, from_ret} = actual
+        {:function, to_args, to_ret} = expected
+        # An unknown result is a u64 in Rust (see rust_type/2)
+        to_ret = if to_ret == :any, do: :u64, else: to_ret
+        ir = %JamixirSDK.Compiler.IR.ModuleIR{}
+        names = for i <- 1..length(to_args)//1, do: "__p#{i}"
+        params = Enum.zip_with(names, to_args, &"#{&1}: #{rust_type(&2, ir)}") |> Enum.join(", ")
+
+        call =
+          Enum.zip_with([names, to_args, from_args], fn [n, t, f] -> coerce(n, t, f) end)
+          |> Enum.join(", ")
+
+        "{ let __f = #{code}; alloc::rc::Rc::new(move |#{params}| #{coerce("__f(#{call})", from_ret, to_ret)}) as #{rust_type(expected, ir)} }"
 
       expected == :bytes and actual in [:hash32, :sig64, :memo] ->
         "(#{code}).to_vec()"
@@ -202,6 +304,9 @@ defmodule JamixirSDK.Compiler.TypeSystem do
 
       expected == :memo and actual == :bytes ->
         "__jam_rt::to_memo(&(#{code}))"
+
+      int_type?(expected) and match?({:option, _}, actual) ->
+        coerce("(#{code}).unwrap()", elem(actual, 1), expected)
 
       int_type?(expected) and int_type?(actual) ->
         "((#{code}) as #{rust_primitive(expected)})"
@@ -321,6 +426,7 @@ defmodule JamixirSDK.Compiler.TypeSystem do
   defp rust_primitive(:u16), do: "u16"
   defp rust_primitive(:u32), do: "u32"
   defp rust_primitive(:u64), do: "u64"
+  defp rust_primitive(:wide), do: "i128"
   defp rust_primitive(:i64), do: "i64"
   defp rust_primitive(:usize), do: "usize"
 end

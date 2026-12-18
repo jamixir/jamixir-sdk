@@ -2,10 +2,10 @@ defmodule JamixirSDK.Host do
   @moduledoc """
   Ergonomic Elixir wrappers for every GP v0.8.1 JAM host call (`jam-pvm-common 0.2.0`).
 
-  Every function works identically in two environments:
+  Services use the same API in two environments:
 
-  1. **BEAM unit tests (`JamixirSDK.Simulator` / `mix test`)** — runs instantaneously in Elixir
-     with deterministic gas, storage, transfer, and preimage tracking.
+  1. **BEAM unit tests (`JamixirSDK.Simulator` / `mix test`)** — models storage, transfers and preimages.
+     Inner machines need JIP-9. Use JamixirSDK.PVM for measured gas.
   2. **PolkaVM production builds (`mix jam.build`)** — lowers directly to the corresponding
      `jam_pvm_common::{is_authorized,refine,accumulate}` PVM `ecalli` host call.
 
@@ -107,6 +107,35 @@ defmodule JamixirSDK.Host do
   @doc group: "Authorize Phase"
   @spec work_item_payload(non_neg_integer()) :: binary() | nil
   def work_item_payload(index) when is_integer(index), do: Simulator.work_item_payload(index)
+
+  @doc "Compiles raw inner PVM code during refinement. Returns a module handle or GP error code."
+  defdelegate compile(code), to: Simulator
+  @doc "Compiles a slice of a historical preimage for the given service."
+  defdelegate compile(service, hash, offset, length), to: Simulator
+  @doc "Creates an inner PVM at the given PC. Returns its handle or a GP error code."
+  defdelegate machine(program, pc), to: Simulator
+  @doc "Reads inner memory. Returns {status, bytes}."
+  defdelegate peek(machine, address, length), to: Simulator
+  @doc "Writes to inner memory and returns the GP status."
+  defdelegate poke(machine, address, data), to: Simulator
+  @doc "Sets inner page permissions using GP modes 0 through 4."
+  defdelegate pages(machine, page, count, mode), to: Simulator
+
+  @doc "Runs an inner PVM with 13 little-endian u64 registers. Returns reason, argument, remaining gas and registers as 16 little-endian u64 words."
+  defdelegate invoke(machine, gas, registers), to: Simulator
+  @doc "Destroys a machine (mode 0, returns PC) or a compiled module (mode 1)."
+  defdelegate expunge(mode, handle), to: Simulator
+
+  @doc "Sets privileged services during accumulation. The assigner and gas tables are GP-encoded binaries."
+  defdelegate bless(manager, assigners, delegator, registrar, always), to: Simulator
+  @doc "Sets the core's authorization queue and next assigner during accumulation."
+  defdelegate assign(core, queue, assigner), to: Simulator
+  @doc "Stages the next validator set from concatenated 336-byte key records."
+  defdelegate designate(keys), to: Simulator
+  @doc "Returns the two GP status words for a local preimage request."
+  defdelegate query(hash, length), to: Simulator
+  @doc "Returns the two GP status words for a service's preimage request."
+  defdelegate query(service, hash, length), to: Simulator
 
   # --- Refine Phase ---
 

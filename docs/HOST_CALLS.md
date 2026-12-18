@@ -3,7 +3,7 @@
 In Polkadot JAM (Gray Paper v0.8.1), PolkaVM programs execute inside a deterministic sandbox and interact with the outside blockchain environment exclusively through **host calls** (`ecalli` instructions).
 
 `JamixirSDK` exposes every GP v0.8.1 host call as an idiomatic Elixir function under `JamixirSDK.Host` and `JamixirSDK.Storage`:
-- During `mix test`, each call runs against the wire-exact BEAM simulator (`JamixirSDK.Simulator`).
+- During `mix test`, each call runs against the BEAM simulator (`JamixirSDK.Simulator`).
 - During `mix jam.build`, each call compiles directly to the corresponding `jam-pvm-common 0.2.0` host call with zero overhead.
 - **Compile-time phase safety:** `JamixirSDK.Compiler.Validator` checks every host call at Elixir compile time. Calling an accumulate-only function (like `Host.transfer/4` or `Storage.put/3`) inside `refine/2`, or calling `Host.export/1` inside `accumulate/2`, immediately fails compilation with a clear `JamixirSDK.CompileError`.
 
@@ -25,7 +25,7 @@ In Polkadot JAM (Gray Paper v0.8.1), PolkaVM programs execute inside a determini
 
 | Elixir API | GP v0.8.1 Host Call | Returns | What It Does & Why It Is Useful |
 |---|---|---|---|
-| `Host.gas/0` | `gas` (Ω_G) | `u64` | Returns remaining PVM gas. Useful for bounded loops, graceful early-exit before running out of gas, or metering benchmarks. |
+| `Host.gas/0` | `gas` (Ω_G) | `u64` | Returns remaining PVM gas. The BEAM simulator exposes its configured allowance. Use JamixirSDK.PVM.run/5 for measured consumption. Useful for bounded loops, graceful early-exit before running out of gas, or metering benchmarks. |
 | `Host.log/2` | `log` (JIP-1) | `:ok` | Emits structured debug logs (`:error`, `:warn`, `:info`, `:debug`, `:trace`) when compiled with `mix jam.build --logging`. Zero cost / stripped in production builds. |
 | `Host.reject/0`, `Host.reject/1` | PVM trap / panic | `no_return()` | Aborts execution immediately. In `is_authorized/1`, rejects the entire WorkPackage before refine runs. In `accumulate/2`, rolls back all state changes since the last `Host.checkpoint/0`. |
 
@@ -56,6 +56,53 @@ end
 ```
 
 ---
+
+### Inner PVMs during refinement
+
+The following low-level API follows Gray Paper v0.8.1 Appendix B.5.2. Handles are
+local to a single invocation. The simulator launches a JIP-9 process on first use
+and frees the machines at the end of the invocation. Install Python 3 and run
+`scripts/install-pvm.sh` on macOS arm64, or point `JAMIXIR_PVM_LIB` at a compatible
+shared library. Ordinary BEAM-only simulations do not need that library.
+
+| Index | API | Input and result |
+|---|---|---|
+| 9 | `Host.compile(code)` | Compiles a raw inner program and returns a module handle. |
+| 9 | `Host.compile(service, hash, offset, length)` | Compiles a slice of a historical preimage. Use the maximum u64 for the current service. |
+| 10 | `Host.machine(program, pc)` | Creates a machine with empty memory at the specified instruction counter and returns a handle. |
+| 11 | `Host.peek(vm, address, length)` | Returns `{status, bytes}`. The bytes are empty on error. |
+| 12 | `Host.poke(vm, address, data)` | Writes a binary to writable memory and returns the status. |
+| 13 | `Host.pages(vm, page, count, mode)` | Sets permissions on 4096-byte pages starting at page 16 or higher. Modes 0, 1 and 2 zero the pages and give no access, read access and read/write access respectively. Modes 3 and 4 retain existing data with read and read/write access. |
+| 14 | `Host.invoke(vm, gas, registers)` | Accepts 13 little-endian u64 registers. Returns a 128-byte binary containing a reason, argument, remaining gas and the 13 updated registers, all little-endian u64. |
+| 15 | `Host.expunge(mode, handle)` | Mode 0 destroys a machine and returns its PC. Mode 1 removes a module and returns status 0. |
+
+Invocation reasons are 0 for halt, 1 for panic, 2 for a page fault, 3 for a host
+call and 4 for out of gas. The argument contains the fault address or host index,
+and is normalized to zero otherwise. The caller handles inner host calls and
+may resume by passing the new gas balance and registers to `Host.invoke/3`.
+
+### Privileged operations and preimage requests during accumulation
+
+| Index | API | Input and result |
+|---|---|---|
+| 16 | `Host.bless(manager, assigners, delegator, registrar, always)` | Supplies one little-endian u32 service ID per core and a binary of u32 service ID / u64 gas pairs. All integers use little-endian order. The maximum u64 keeps a role and the maximum u32 keeps a core's assigner. |
+| 17 | `Host.assign(core, queue, assigner)` | Supplies the full queue of consecutive 32-byte authorization hashes and the next assigner ID. |
+| 18 | `Host.designate(keys)` | Stages concatenated 336-byte validator records. |
+| 24 | `Host.query(hash, length)` or `Host.query(service, hash, length)` | Returns the pair of GP result words for a local or foreign preimage request. |
+
+For a query, the low 32 bits of the first word give the slot count (0 to 3),
+and the high 32 bits give the first slot. The second word holds the next two
+slots, low half first. An absent request returns `{18446744073709551615, 0}`.
+An outstanding request with no recorded slots returns `{0, 0}`.
+
+The low-level calls return unsigned GP status words. Success is zero for writes.
+Errors count down from 2⁶⁴, including NONE (−1), OOB (−3), WHO (−4), FULL (−5),
+CORE (−6) and HUH (−9). Process these before reusing a handle. Invalid fixed-size
+buffers abort the invocation. The simulator defaults to two cores and 80 entries
+per queue. Configure `privileges`, `queue_size`, `solicited` and `foreign_solicited`
+on `JamixirSDK.Simulator.new/2` to test other states. The differential host uses
+tiny network parameters. Privilege changes, queues and staged keys roll back to
+the last checkpoint after rejection.
 
 ### 3. Refine Phase (`JamixirSDK.Service` — `refine/2`)
 

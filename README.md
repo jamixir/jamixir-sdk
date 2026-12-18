@@ -2,7 +2,7 @@
 
 **The Elixir framework for building Polkadot JAM Services & Authorizers (GP v0.8.1).**
 
-Write JAM services 100% in Elixir with declarative Ecto-inspired `schema`, `enum`, and `storage` blocks, test them instantaneously on the BEAM with ExUnit, and compile them into tiny, deterministic, GP-compliant `.jam` PVM blobs (compatible with **Jamixir**, **PolkaJam**, and any GP v0.8.1 JAM client) using Parity's official Rust SDK (`jam-pvm-common 0.2.0` + `cargo-jam-build 0.2.0`) under the hood — with zero Rust boilerplate.
+Write JAM services in [a subset of Elixir](docs/LANGUAGE.md). Define schemas, enums and storage, test on the BEAM with ExUnit, and compile to GP v0.8.1 `.jam` blobs using the Rust SDK.
 
 ---
 
@@ -51,7 +51,7 @@ mix jam.inspect priv/jam/my_service.jam
 
 ## Features
 
-- **100% Elixir Authoring Experience**
+- **[Supported Elixir features](docs/LANGUAGE.md)**
   - `use JamixirSDK.Service` & `use JamixirSDK.Authorizer`
   - Ecto-inspired `schema :account do ... end` (generates both Elixir structs & Rust `#[derive(Encode, Decode)]` structs)
   - Tagged unions `enum :action do ... end` (unit, tuple, and struct variants with identical JAM wire layout)
@@ -73,7 +73,7 @@ mix jam.inspect priv/jam/my_service.jam
 
 ## Included Examples
 
-All 8 examples compile to GP v0.8.1 `.jam` blobs via `mix jam.build` and have been verified bit-for-bit on Jamixir's real GP v0.8.1 PolkaVM:
+The end-to-end suite builds all eight examples and compares their outputs and outcomes with Jamixir’s JIP-9 PVM.
 
 - [`examples/jamx_service.ex`](examples/jamx_service.ex) — Full non-custodial exchange (`JamX`) in pure Elixir: Ed25519 verification in `refine`, uniform-price batch auctions, issuer tokens with attestor caps & opt-in, Pix/BTC conditional escrow deals, guardian freeze & daily limits, timelocked upgrades
 - [`examples/amm_pool_service.ex`](examples/amm_pool_service.ex) — Constant-product AMM (`x * y = k`, 0.30% fee, 128-bit `Math.isqrt/1` LP shares)
@@ -98,8 +98,29 @@ All 8 examples compile to GP v0.8.1 `.jam` blobs via `mix jam.build` and have be
 
 ## Requirements
 
-- Elixir `~> 1.17` (tested on Elixir 1.19 / OTP 28)
-- Rust toolchain with `rust-src` component (`rustup component add rust-src`)
+- Elixir `~> 1.17` and Erlang/OTP 27 or later (required for `:json`)
+- Rust 1.97.1 with `rust-src` (`rustup toolchain install 1.97.1 --profile minimal --component rust-src`)
+
+## Testing the compiled program
+
+Run `mix test` for BEAM tests. The simulator exposes the configured gas balance and
+does not estimate instruction costs. For measured gas, run `scripts/install-pvm.sh`
+on macOS arm64, then `mix test.e2e` with Python 3 and Rust installed. On other hosts
+set `JAMIXIR_PVM_LIB` to an equivalent JIP-9 shared library. Every invocation prints
+its outcome and gas consumption, including host charges.
+
+```elixir
+{:ok, build} = JamixirSDK.Builder.build(CounterService)
+sim = JamixirSDK.Simulator.new(CounterService)
+payload = CounterService.encode(:action, {:increment, 1})
+result = JamixirSDK.PVM.run(build, sim, :refine, payload)
+JamixirSDK.PVM.assert_gas_below(result, 100_000)
+```
+
+The test host supports gas, heap growth, protocol parameters, entropy, authorization,
+accumulation inputs, local storage, checkpoints, funded deferred transfers, yield,
+inner machines, privileged service changes and preimage request queries.
+Unhandled calls fail the test. It uses isolated service state and the tiny network parameters.
 
 ## CLI Tasks
 
@@ -133,3 +154,51 @@ client = JamixirSDK.RPC.new("http://127.0.0.1:19800/rpc")
 ## License
 
 Licensed under the **GNU Affero General Public License v3.0** (`AGPL-3.0-or-later`). See [LICENSE](LICENSE) for full terms.
+
+## Failures inside services
+
+`raise/1` and `exit/1` abort the invocation. The simulator preserves the reason.
+The generated Rust uses a panic with the supplied message. Production builds can
+strip that message during optimization. The PVM has no stack unwinding, so
+`try`, `rescue`, `throw` and `catch` are rejected at compile time. Use
+`{:ok, value}` and `{:error, reason}` with `with` or `case` for recoverable errors.
+
+## Integer and stack limits
+
+An arithmetic result must fit the union of signed and unsigned 64-bit values
+(−2⁶³ through 2⁶⁴−1). The compiler uses a wider temporary to check each operation
+before conversion to a wire type. Overflow, division by zero and shift counts
+outside 0–63 raise `ArithmeticError` on the BEAM and panic on the PVM.
+`Bytes.from_u64_le/1` writes the low 64 bits, including for negative results.
+
+A function that calls itself as its last step compiles to a loop: its depth has
+no limit. Every other call to a service or helper function that is still pending
+counts against the stack, one per 4 KiB, and both runtimes stop at the same depth.
+The default stack, 4 MiB, allows 1023 nested calls (the BLAKE2b chain probe succeeds
+at depth 1023 and fails at 1024). `use JamixirSDK.Service, stack: 16_773_120`, the
+largest, allows 4094. A larger stack costs no gas. The measured frames go up to
+about 1 KiB per level, so 4 KiB leaves room for the calls at the deepest level.
+
+## Sharing service code
+
+Declare helper modules with `use JamixirSDK.Helpers`. A service can import
+their public functions or call them by module name. Their code is compiled
+and validated with the service. Use `schema` for serialized records.
+An arbitrary project `defstruct` has no JAM wire layout.
+
+```elixir
+defmodule Pricing do
+  use JamixirSDK.Helpers
+  def double(n), do: n * 2
+end
+
+defmodule Receipt do
+  use JamixirSDK.Service
+
+  @impl true
+  def refine(_ctx, payload) do
+    <<n::little-64>> = payload
+    Pricing.double(n) |> Bytes.from_u64_le()
+  end
+end
+```

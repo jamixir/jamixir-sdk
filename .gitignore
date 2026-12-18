@@ -16,3 +16,4 @@ mix.lock
 *.ez
 erl_crash.dump
 .elixir_ls/
+/tmp/
