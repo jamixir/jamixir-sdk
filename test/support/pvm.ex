@@ -75,7 +75,10 @@ defmodule JamixirSDK.Parity do
       CaseClauseError,
       CondClauseError,
       FunctionClauseError,
-      RuntimeError
+      RuntimeError,
+      ArgumentError,
+      KeyError,
+      Enum.EmptyError
     ] ->
       {:panic, sim}
   catch

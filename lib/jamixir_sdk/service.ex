@@ -37,7 +37,7 @@ defmodule JamixirSDK.Service do
 
   ## Options
 
-  - `stack:` — stack bytes, a multiple of 4096 (default 131072). Direct non-tail recursion is limited to one level per 1024 bytes.
+  - `stack:` — stack bytes, a multiple of 4096 (default 4194304, at most 16773120). Pending calls to service and helper functions are limited to one per 4096 bytes; a function calling itself in tail position runs as a loop and does not count.
   - `name:` — human-readable metadata name baked into the `.jam` blob (defaults to module basename)
   - `version:` — semver string for blob metadata (default `"0.1.0"`)
   - `license:` — SPDX license for blob metadata (default `"AGPL-3.0-or-later"`)

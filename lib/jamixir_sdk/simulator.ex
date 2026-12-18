@@ -706,7 +706,8 @@ defmodule JamixirSDK.Simulator do
     Process.put(@state_key, sim)
 
     try do
-      res = JamixirSDK.InnerPVM.with_session(fun)
+      stack = sim.module.__jam_ir__().min_stack_size || JamixirSDK.Runtime.default_stack()
+      res = JamixirSDK.Runtime.with_stack(stack, fn -> JamixirSDK.InnerPVM.with_session(fun) end)
       final = Process.get(@state_key)
       {:ok, res, final}
     rescue

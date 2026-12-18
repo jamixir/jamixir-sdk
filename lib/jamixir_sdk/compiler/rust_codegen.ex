@@ -21,6 +21,35 @@ defmodule JamixirSDK.Compiler.RustCodegen do
   alias JamixirSDK.Compiler.TypeSystem, as: TS
 
   @stepped_range elem(quote(do: 1..3//2), 0)
+  # The characters that Elixir's String.split/1 and String.trim/1 treat as whitespace
+  @split_space Enum.filter(Enum.concat(0..0xD7FF, 0xE000..0x10FFFF), fn c ->
+                 length(String.split("a" <> <<c::utf8>> <> "b")) == 2
+               end)
+  @trim_space Enum.filter(
+                Enum.concat(0..0xD7FF, 0xE000..0x10FFFF),
+                &(String.trim(<<&1::utf8>>) == "")
+              )
+
+  # How Elixir's inspect/1 writes each printable character that it escapes
+  @inspect_escapes for c <- Enum.concat(0..0xD7FF, 0xE000..0x10FFFF),
+                       String.printable?(<<c::utf8>>),
+                       shown = inspect(<<c::utf8>>),
+                       shown != "\"" <> <<c::utf8>> <> "\"",
+                       do: {c, binary_part(shown, 1, byte_size(shown) - 2)}
+  @not_printable Enum.reject(
+                   Enum.concat(0..0xD7FF, 0xE000..0x10FFFF),
+                   &String.printable?(<<&1::utf8>>)
+                 )
+  @charlist_printable Enum.filter(0..255, &List.ascii_printable?([&1]))
+
+  defp escape_arms,
+    do:
+      Enum.map_join(@inspect_escapes, " ", fn {c, shown} ->
+        "'\\u{#{Integer.to_string(c, 16)}}' => out.extend_from_slice(#{inspect(shown)}.as_bytes()),"
+      end)
+
+  defp char_set(codes), do: Enum.map_join(codes, " | ", &"'\\u{#{Integer.to_string(&1, 16)}}'")
+
   @rust_keywords MapSet.new(~w(
     as async await break const continue crate dyn else enum extern false fn for if impl in let
     loop match mod move mut pub ref return self Self static struct super trait true type unsafe
@@ -37,7 +66,9 @@ defmodule JamixirSDK.Compiler.RustCodegen do
       vars: %{},
       expected: :any,
       counter: 0,
-      record_calls: false
+      record_calls: false,
+      tail: nil,
+      moves: MapSet.new()
     ]
   end
 
@@ -138,7 +169,7 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     pub struct ElixirAuthorizer;
     jam_pvm_common::declare_authorizer!(ElixirAuthorizer);
     #[cfg(all(any(target_arch = "riscv32", target_arch = "riscv64"), target_feature = "e"))]
-    polkavm_derive::min_stack_size!(#{stack || 131_072});
+    polkavm_derive::min_stack_size!(#{stack || JamixirSDK.Runtime.default_stack()});
     """
     |> String.trim_trailing()
   end
@@ -204,6 +235,67 @@ defmodule JamixirSDK.Compiler.RustCodegen do
             Invalid,
         }
 
+        pub fn elixir_whitespace(c: char) -> bool {
+            matches!(c, #{char_set(@split_space)})
+        }
+
+        pub fn elixir_trim(c: char) -> bool {
+            matches!(c, #{char_set(@trim_space)})
+        }
+
+        // inspect/1 as Elixir writes it, with no limit on length
+        pub fn inspect_escape(out: &mut Vec<u8>, text: &str) {
+            let mut chars = text.chars().peekable();
+            while let Some(c) = chars.next() {
+                match c {
+                    '#' if chars.peek() == Some(&'{') => out.extend_from_slice(&[92, 35]),
+                    #{escape_arms()}
+                    c => { let mut buf = [0u8; 4]; out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes()); }
+                }
+            }
+        }
+
+        pub fn inspect_binary(bytes: &[u8]) -> Vec<u8> {
+            match core::str::from_utf8(bytes) {
+                Ok(text) if !text.chars().any(|c| matches!(c, #{char_set(@not_printable)})) => {
+                    let mut out = alloc::vec![34u8]; inspect_escape(&mut out, text); out.push(34); out
+                }
+                _ => {
+                    let items: Vec<Vec<u8>> = bytes.iter().map(|b| alloc::string::ToString::to_string(b).into_bytes()).collect();
+                    [b"<<".to_vec(), items.join(&b", "[..]), b">>".to_vec()].concat()
+                }
+            }
+        }
+
+        pub fn inspect_atom(name: &[u8]) -> Vec<u8> {
+            let plain = !name.is_empty() && (name[0].is_ascii_alphabetic() || name[0] == b'_') && {
+                let body = if matches!(name.last(), Some(b'?') | Some(b'!')) { &name[..name.len() - 1] } else { name };
+                body.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'@')
+            };
+            if plain { [b":".to_vec(), name.to_vec()].concat() } else { [b":".to_vec(), inspect_binary(name)].concat() }
+        }
+
+        pub fn inspect_integers(values: &[i128]) -> Vec<u8> {
+            if !values.is_empty() && values.iter().all(|v| matches!(*v, #{Enum.map_join(@charlist_printable, " | ", &to_string/1)})) {
+                let text: alloc::string::String = values.iter().map(|v| *v as u8 as char).collect();
+                let mut out = alloc::vec![126u8, 99, 34]; inspect_escape(&mut out, &text); out.push(34); out
+            } else {
+                let items: Vec<Vec<u8>> = values.iter().map(|v| alloc::string::ToString::to_string(v).into_bytes()).collect();
+                [b"[".to_vec(), items.join(&b", "[..]), b"]".to_vec()].concat()
+            }
+        }
+
+        // String.pad_leading/3 and pad_trailing/3: graphemes of the padding, repeated
+        pub fn pad(text: &str, count: i128, padding: &str, leading: bool) -> Vec<u8> {
+            use unicode_segmentation::UnicodeSegmentation;
+            let length = text.graphemes(true).count() as i128;
+            if length >= count { return text.as_bytes().to_vec(); }
+            let fill: Vec<&str> = padding.graphemes(true).collect();
+            assert!(!fill.is_empty());
+            let filler: Vec<u8> = (0..(count - length) as usize).flat_map(|i| fill[i % fill.len()].bytes()).collect();
+            if leading { [filler, text.as_bytes().to_vec()].concat() } else { [text.as_bytes().to_vec(), filler].concat() }
+        }
+
         // Intermediates cover both the signed and unsigned 64-bit domains.
         #[inline]
         pub fn integer(n: i128) -> i128 {
@@ -213,11 +305,13 @@ defmodule JamixirSDK.Compiler.RustCodegen do
 
         // JAM executes a single invocation per machine, without threads or unwinding.
         static mut DEPTH: usize = 0;
-        pub fn frame<T>(limit: usize, f: impl FnOnce() -> T) -> T {
-            unsafe { assert!(DEPTH < limit); DEPTH += 1; }
-            let value = f();
+        #[inline]
+        pub fn enter(limit: usize) {
+            unsafe { assert!(DEPTH < limit, "JAM recursion limit exceeded"); DEPTH += 1; }
+        }
+        #[inline]
+        pub fn leave() {
             unsafe { DEPTH -= 1; }
-            value
         }
 
         #[inline]
@@ -919,8 +1013,23 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     phase = function_phase(ir.kind, name)
     rust_fn_name = rust_function_name(ir.kind, name, arity)
 
+    clauses =
+      Enum.map(clauses, fn c ->
+        {args, guards, body} = map_patterns(c.args, c.guards, c.body)
+        body = body |> desugar_pipes() |> JamixirSDK.Compiler.Calls.mark(name, arity)
+        %{c | args: args, guards: guards, body: body}
+      end)
+
+    looping =
+      Enum.any?(clauses, fn c ->
+        Enum.any?(Macro.prewalker(c.body), &match?({:__jam_tail__, _, _}, &1))
+      end)
+
     params_with_names =
       case clauses do
+        _ when looping ->
+          Enum.with_index(sig.args, fn t, i -> {"__arg#{i}", t} end)
+
         [%ClauseSpec{args: args, guards: []}] ->
           if Enum.all?(args, &simple_param_pat?/1) do
             Enum.with_index(args, fn arg, i ->
@@ -941,8 +1050,23 @@ defmodule JamixirSDK.Compiler.RustCodegen do
 
     ret_rust = TS.rust_type(sig.return, ir)
 
+    tail = if looping, do: params_with_names
+
     body_code =
       case clauses do
+        _ when looping ->
+          emit_multi_clause_body(
+            clauses,
+            params_with_names,
+            sig.return,
+            ir,
+            phase,
+            fn_sigs,
+            func,
+            gp,
+            tail
+          )
+
         [%ClauseSpec{args: args, guards: [], body: body}] ->
           if Enum.all?(args, &simple_param_pat?/1) do
             vars = bind_clause_param_vars(args, sig.args, ir)
@@ -984,6 +1108,14 @@ defmodule JamixirSDK.Compiler.RustCodegen do
           )
       end
 
+    {params_sig, body_code} =
+      if looping do
+        {params_sig |> String.split(", ") |> Enum.map_join(", ", &("mut " <> &1)),
+         "loop {\n    break {\n#{indent(body_code, 8)}\n    };\n}"}
+      else
+        {params_sig, body_code}
+      end
+
     """
     fn #{rust_fn_name}(#{params_sig}) -> #{ret_rust} {
     #{indent(body_code, 4)}
@@ -992,7 +1124,185 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     |> String.trim_trailing()
   end
 
-  defp emit_multi_clause_body(clauses, params_with_names, ret_type, ir, phase, fn_sigs, _func, gp) do
+  # A map pattern such as `%{type: :a, id: id}` becomes a variable, a guard that checks
+  # the keys and literal values, and bindings at the start of the body.
+  defp map_patterns(args, guards, body) do
+    {args, {checks, binds, _}} =
+      Enum.map_reduce(args, {[], [], 0}, fn
+        {:%{}, _, pairs}, {checks, binds, n} ->
+          var = {:"__map#{n}", [], nil}
+
+          {checks, binds} =
+            Enum.reduce(pairs, {checks, binds}, fn {key, value}, {cs, bs} ->
+              has = quote(do: Map.has_key?(unquote(var), unquote(key)))
+              get = quote(do: Map.fetch!(unquote(var), unquote(key)))
+
+              case value do
+                {name, _, scope} when is_atom(name) and is_atom(scope) and name != :_ ->
+                  {cs ++ [has], bs ++ [{:=, [], [value, get]}]}
+
+                {:_, _, _} ->
+                  {cs ++ [has], bs}
+
+                literal ->
+                  unless Macro.quoted_literal?(literal),
+                    do:
+                      raise(JamCompileError,
+                        message:
+                          "Map patterns take literal values or variables: #{Macro.to_string(literal)}",
+                        hint: "Match the value in the body."
+                      )
+
+                  {cs ++ [has, quote(do: unquote(get) == unquote(literal))], bs}
+              end
+            end)
+
+          {var, {checks, binds, n + 1}}
+
+        arg, acc ->
+          {arg, acc}
+      end)
+
+    if checks == [] and binds == [] do
+      {args, guards, body}
+    else
+      # The guards see the map values through the lookups, as the bindings come later
+      values = Map.new(binds, fn {:=, _, [{name, _, _}, get]} -> {name, get} end)
+
+      guards =
+        Enum.map(guards, fn guard ->
+          Macro.prewalk(guard, fn
+            {name, _, scope} = node when is_atom(name) and is_atom(scope) ->
+              Map.get(values, name, node)
+
+            node ->
+              node
+          end)
+        end)
+
+      {args, checks ++ guards, {:__block__, [], binds ++ [body]}}
+    end
+  end
+
+  # inspect/1 of a value of a known type, written as Elixir writes it
+  defp inspect_code(code, t, ctx) do
+    each = fn inner -> "|__e| #{inspect_code("__e", inner, ctx)}" end
+
+    list = fn items, open, close ->
+      "[#{open}.to_vec(), #{items}.join(&b\", \"[..]), #{close}.to_vec()].concat()"
+    end
+
+    cond do
+      TS.int_type?(t) or t == :any ->
+        "alloc::string::ToString::to_string(&(#{code})).into_bytes()"
+
+      t == :bool ->
+        "(if #{code} { b\"true\".to_vec() } else { b\"false\".to_vec() })"
+
+      t == :unit ->
+        "b\":ok\".to_vec()"
+
+      t == :atom ->
+        "__jam_rt::inspect_atom(#{code})"
+
+      TS.bytes_like?(t) ->
+        "__jam_rt::inspect_binary(&(#{code}))"
+
+      match?({:option, _}, t) ->
+        "(match #{code} { None => b\"nil\".to_vec(), Some(__v) => #{inspect_code("__v", elem(t, 1), ctx)} })"
+
+      match?({:result, _, _}, t) ->
+        {:result, ok, err} = t
+
+        "(match { let __r: #{TS.rust_type(t, ctx.ir)} = #{code}; __r } { Ok(__v) => [b\"{:ok, \".to_vec(), #{inspect_code("__v", ok, ctx)}, b\"}\".to_vec()].concat(), Err(__v) => [b\"{:error, \".to_vec(), #{inspect_code("__v", err, ctx)}, b\"}\".to_vec()].concat() })"
+
+      match?({:list, i} when i in [:wide, :u8, :u16, :u32, :u64, :i64, :usize], t) ->
+        "__jam_rt::inspect_integers(&(#{code}).into_iter().map(|v| v as i128).collect::<Vec<_>>())"
+
+      match?({:list, _}, t) ->
+        list.(
+          "(#{code}).into_iter().map(#{each.(elem(t, 1))}).collect::<Vec<Vec<u8>>>()",
+          "b\"[\"",
+          "b\"]\""
+        )
+
+      match?({:tuple, _}, t) ->
+        {:tuple, ts} = t
+
+        items =
+          ts
+          |> Enum.with_index()
+          |> Enum.map_join(", ", fn {ft, i} -> inspect_code("__t.#{i}.clone()", ft, ctx) end)
+
+        "{ let __t: #{TS.rust_type(t, ctx.ir)} = #{code}; #{list.("vec![#{items}]", "b\"{\"", "b\"}\"")} }"
+
+      match?({:map, :atom, _}, t) ->
+        {:map, _, vt} = t
+
+        "{ let __m: #{TS.rust_type(t, ctx.ir)} = #{code}; #{list.("__m.into_iter().map(|(k, v)| { let key = __jam_rt::inspect_atom(k); [key[1..].to_vec(), b\": \".to_vec(), #{inspect_code("v", vt, ctx)}].concat() }).collect::<Vec<Vec<u8>>>()", "b\"%{\"", "b\"}\"")} }"
+
+      match?({:map, _, _}, t) ->
+        {:map, kt, vt} = t
+
+        "{ let __m: #{TS.rust_type(t, ctx.ir)} = #{code}; #{list.("__m.into_iter().map(|(k, v)| [#{inspect_code("k", kt, ctx)}, b\" => \".to_vec(), #{inspect_code("v", vt, ctx)}].concat()).collect::<Vec<Vec<u8>>>()", "b\"%{\"", "b\"}\"")} }"
+
+      true ->
+        unsupported!({:inspect, [], [code]}, ctx.ir.file, nil)
+    end
+  end
+
+  # Branches that all give atoms, such as `:ok` and `:error`, give atoms: `:ok` is not ()
+  defp atom_results(%{expected: :any} = ctx, bodies) do
+    tails = Enum.map(bodies, &last_expression/1)
+
+    if Enum.all?(tails, &(is_atom(&1) and &1 not in [nil, true, false])) and
+         Enum.any?(tails, &(&1 != :ok)) and
+         not Enum.any?(tails, &match?({_, %VariantSpec{}}, TS.find_enum_variant(&1, ctx.ir))),
+       do: %{ctx | expected: :atom},
+       else: ctx
+  end
+
+  defp atom_results(ctx, _bodies), do: ctx
+
+  defp last_expression({:__block__, _, [_ | _] = exprs}), do: last_expression(List.last(exprs))
+  defp last_expression(expr), do: expr
+
+  defp value_kind(t) do
+    cond do
+      TS.int_type?(t) -> :integers
+      TS.bytes_like?(t) -> :binaries
+      t in [:any, :unit] -> :any
+      is_tuple(t) -> elem(t, 0)
+      true -> t
+    end
+  end
+
+  defp frames(ir),
+    do: JamixirSDK.Runtime.frames(ir.min_stack_size || JamixirSDK.Runtime.default_stack())
+
+  defp emit_multi_clause_body(
+         clauses,
+         params_with_names,
+         ret_type,
+         ir,
+         phase,
+         fn_sigs,
+         func,
+         gp,
+         tail \\ nil
+       )
+
+  defp emit_multi_clause_body(
+         clauses,
+         params_with_names,
+         ret_type,
+         ir,
+         phase,
+         fn_sigs,
+         _func,
+         gp,
+         tail
+       ) do
     scrutinee =
       case params_with_names do
         [{pname, _}] -> pname
@@ -1025,7 +1335,16 @@ defmodule JamixirSDK.Compiler.RustCodegen do
           {:->, [], [[pat], body]}
         end)
 
-      ctx = %Ctx{ir: ir, phase: phase, fn_sigs: fn_sigs, gp: gp, vars: %{}, expected: ret_type}
+      ctx = %Ctx{
+        ir: ir,
+        phase: phase,
+        fn_sigs: fn_sigs,
+        gp: gp,
+        vars: %{},
+        expected: ret_type,
+        tail: tail
+      }
+
       {code, t, _} = emit_binary_case(pname, ptype, case_clauses, ctx)
       coerce_fn_return(code, t, ret_type)
     else
@@ -1049,7 +1368,8 @@ defmodule JamixirSDK.Compiler.RustCodegen do
             fn_sigs: fn_sigs,
             gp: gp,
             vars: %{},
-            expected: ret_type
+            expected: ret_type,
+            tail: tail
           }
 
           {pat_str, bound_vars, bindings} =
@@ -1227,6 +1547,9 @@ defmodule JamixirSDK.Compiler.RustCodegen do
   defp do_emit_expr(:ok, %{expected: {:result, :unit, err_t}} = ctx),
     do: {"Ok(())", {:result, :unit, err_t}, ctx}
 
+  defp do_emit_expr(:ok, %{expected: :atom} = ctx),
+    do: {"(#{rust_byte_slice_ref("ok")} as &'static [u8])", :atom, ctx}
+
   defp do_emit_expr(:ok, ctx), do: {"()", :unit, ctx}
 
   defp do_emit_expr(true, ctx), do: {"true", :bool, ctx}
@@ -1306,21 +1629,22 @@ defmodule JamixirSDK.Compiler.RustCodegen do
 
   defp do_emit_expr([], ctx), do: {"Vec::new()", {:list, :any}, ctx}
 
-  defp do_emit_expr(list, ctx) when is_list(list) do
-    elem_exp =
-      case ctx.expected do
-        {:list, inner} -> inner
-        _ -> :any
-      end
+  # `[a, b | rest]`: the elements, then the rest (a copy: Rust has no shared list cells)
+  defp do_emit_expr(list, ctx) when is_list(list) and list != [] do
+    case List.last(list) do
+      {:|, _, [last, rest]} ->
+        heads = Enum.drop(list, -1) ++ [last]
+        {rc, rt, c} = emit_expr(rest, %{ctx | expected: ctx.expected})
+        lt = if match?({:list, _}, rt), do: rt, else: {:list, :any}
+        {hc, ht, c} = emit_plain_list(heads, %{c | expected: lt})
+        t = TS.unify(lt, ht)
 
-    {items, elem_t, ctx_final} =
-      Enum.reduce(list, {[], elem_exp, ctx}, fn elem, {acc, cur_t, c} ->
-        {code, t, c2} = emit_expr(elem, %{c | expected: cur_t})
-        {acc ++ [{code, t}], TS.unify(cur_t, t), c2}
-      end)
+        {"{ let mut __list = #{TS.coerce(rc, rt, t)}; __list.splice(0..0, #{TS.coerce(hc, ht, t)}); __list }",
+         t, c}
 
-    coerced = Enum.map_join(items, ", ", fn {code, t} -> TS.coerce(code, t, elem_t) end)
-    {"vec![#{coerced}]", {:list, elem_t}, ctx_final}
+      _ ->
+        emit_plain_list(list, ctx)
+    end
   end
 
   # Special 2-tuples: `{:yield, hash}`, `{:ok, v}`, `{:error, e}`, `{:work_item, w}`, `{:transfer, t}`, enum variants
@@ -1474,6 +1798,18 @@ defmodule JamixirSDK.Compiler.RustCodegen do
         {TS.unify(kt, k), TS.unify(vt, v)}
       end)
 
+    for {what, types} <- [
+          keys: Enum.map(items, &elem(&1, 1)),
+          values: Enum.map(items, &elem(&1, 3))
+        ],
+        kinds = types |> Enum.map(&value_kind/1) |> Enum.reject(&(&1 == :any)) |> Enum.uniq(),
+        length(kinds) > 1 do
+      raise JamCompileError,
+        file: ctx.ir.file,
+        message: "A map holds #{what} of one type; this one mixes #{Enum.join(kinds, " and ")}.",
+        hint: "Declare a schema for a record with fields of different types."
+    end
+
     assigns =
       Enum.map_join(items, " ", fn {kc, k, vc, v} ->
         "__map.insert(#{TS.coerce(kc, k, kt)},#{TS.coerce(vc, v, vt)});"
@@ -1531,9 +1867,42 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     end
   end
 
-  defp do_emit_expr({:__jam_frame__, _, [body]}, ctx) do
-    {code, type, c} = emit_expr(body, ctx)
-    {"__jam_rt::frame(#{div(ctx.ir.min_stack_size, 1024)}, || #{code})", type, c}
+  # A pending call to a service or helper function, counted as on the BEAM.
+  defp do_emit_expr({:__jam_call__, _, [call]}, ctx) do
+    {code, type, c} = emit_expr(call, ctx)
+
+    {"{ __jam_rt::enter(#{frames(ctx.ir)}); let __value = #{code}; __jam_rt::leave(); __value }",
+     type, c}
+  end
+
+  # A self call in tail position: the next iteration of the function's loop.
+  defp do_emit_expr({:__jam_tail__, _, args}, %Ctx{tail: params} = ctx) when is_list(params) do
+    uses =
+      args
+      |> Macro.prewalker()
+      |> Enum.flat_map(fn
+        {name, _, scope} when is_atom(name) and is_atom(scope) -> [name]
+        _ -> []
+      end)
+      |> Enum.frequencies()
+
+    moves = for {name, 1} <- uses, Map.has_key?(ctx.vars, name), into: MapSet.new(), do: name
+    ctx = %{ctx | moves: moves}
+
+    {codes, c} =
+      Enum.zip(args, params)
+      |> Enum.with_index()
+      |> Enum.map_reduce(ctx, fn {{arg, {_, t}}, i}, c ->
+        {code, at, c} = emit_expr(arg, %{c | expected: t})
+        {"let __next#{i} = #{TS.coerce(code, at, t)};", c}
+      end)
+
+    assigns =
+      params
+      |> Enum.with_index()
+      |> Enum.map_join(" ", fn {{p, _}, i} -> "#{p} = __next#{i};" end)
+
+    {"{ #{Enum.join(codes, " ")} #{assigns} continue }", ctx.expected, %{c | moves: MapSet.new()}}
   end
 
   defp do_emit_expr({:-, _, [a]}, ctx), do: emit_arith_op_str("-", 0, a, ctx)
@@ -1549,6 +1918,10 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     rust_op = if op == :div, do: "/", else: "%"
     emit_arith_op_str(rust_op, a, b, ctx)
   end
+
+  # Without floats, strict equality is equality
+  defp do_emit_expr({:===, m, args}, ctx), do: do_emit_expr({:==, m, args}, ctx)
+  defp do_emit_expr({:!==, m, args}, ctx), do: do_emit_expr({:!=, m, args}, ctx)
 
   defp do_emit_expr({op, _, [a, b]}, ctx) when op in [:==, :!=, :<, :<=, :>, :>=] do
     emit_cmp_op(op, a, b, ctx)
@@ -1641,7 +2014,14 @@ defmodule JamixirSDK.Compiler.RustCodegen do
         "let #{safe_ident(name)} = #{safe_ident(name)}.clone();"
       end
 
-    {bc, bt, c} = emit_expr(body, %{ctx | vars: Map.merge(ctx.vars, vars), expected: :any})
+    {bc, bt, c} =
+      emit_expr(body, %{
+        ctx
+        | vars: Map.merge(ctx.vars, vars),
+          expected: :any,
+          moves: MapSet.new()
+      })
+
     t = {:function, types, bt}
 
     code =
@@ -1722,7 +2102,7 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     ident = safe_ident(name)
 
     code =
-      if TS.copy_type?(vtype) or vtype == :any do
+      if TS.copy_type?(vtype) or vtype == :any or MapSet.member?(ctx.moves, name) do
         ident
       else
         "#{ident}.clone()"
@@ -1738,6 +2118,33 @@ defmodule JamixirSDK.Compiler.RustCodegen do
   end
 
   # --- Statements inside a Block ---
+
+  defp emit_plain_list(list, ctx) do
+    elem_exp =
+      case ctx.expected do
+        {:list, inner} -> inner
+        _ -> :any
+      end
+
+    {items, elem_t, ctx_final} =
+      Enum.reduce(list, {[], elem_exp, ctx}, fn elem, {acc, cur_t, c} ->
+        {code, t, c2} = emit_expr(elem, %{c | expected: cur_t})
+        {acc ++ [{code, t}], TS.unify(cur_t, t), c2}
+      end)
+
+    kinds =
+      items |> Enum.map(&value_kind(elem(&1, 1))) |> Enum.reject(&(&1 == :any)) |> Enum.uniq()
+
+    if length(kinds) > 1 do
+      raise JamCompileError,
+        file: ctx.ir.file,
+        message: "A list holds values of one type; this one mixes #{Enum.join(kinds, " and ")}.",
+        hint: "Use a tuple for values of different types, or a list of tuples."
+    end
+
+    coerced = Enum.map_join(items, ", ", fn {code, t} -> TS.coerce(code, t, elem_t) end)
+    {"vec![#{coerced}]", {:list, elem_t}, ctx_final}
+  end
 
   defp emit_statement({:=, meta, [lhs, rhs]} = ast, ctx) do
     {code, _t, ctx1} = emit_match_assignment(lhs, rhs, %{ctx | expected: :any}, false)
@@ -1856,6 +2263,7 @@ defmodule JamixirSDK.Compiler.RustCodegen do
   end
 
   defp emit_if(cond_ast, do_ast, else_ast, negate?, ctx) do
+    ctx = atom_results(ctx, [do_ast, else_ast])
     {cc, _ct, ctx1} = emit_expr(cond_ast, %{ctx | expected: :bool})
     cond_expr = if negate?, do: "!(#{cc})", else: cc
     {dc, dt, ctx2} = emit_expr(do_ast, %{ctx1 | expected: ctx.expected})
@@ -1869,6 +2277,8 @@ defmodule JamixirSDK.Compiler.RustCodegen do
   end
 
   defp emit_cond(clauses, ctx) do
+    ctx = atom_results(ctx, Enum.map(clauses, fn {:->, _, [_, body]} -> body end))
+
     {compiled, inferred_t, ctx_final} =
       Enum.reduce(clauses, {[], :any, ctx}, fn {:->, _, [[cond_ast], body_ast]},
                                                {acc, cur_t, c} ->
@@ -1895,6 +2305,15 @@ defmodule JamixirSDK.Compiler.RustCodegen do
   end
 
   defp emit_case(scrutinee_ast, clauses, ctx) do
+    clauses =
+      Enum.map(clauses, fn {:->, m, [[pat], body]} ->
+        {pat, guard} = split_when(pat)
+        {[pat], guards, body} = map_patterns([pat], List.wrap(guard), body)
+        pat = if guards == [], do: pat, else: {:when, [], [pat, combine_guards(guards)]}
+        {:->, m, [[pat], body]}
+      end)
+
+    ctx = atom_results(ctx, Enum.map(clauses, fn {:->, _, [_, body]} -> body end))
     {sc, st, ctx1} = emit_expr(scrutinee_ast, %{ctx | expected: :any})
 
     has_binary_pat =
@@ -2350,6 +2769,26 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     {"if #{fc} {\n#{indent(inner_code, 4)}\n}", body_t, %{ctx1 | counter: ctx2.counter}}
   end
 
+  # The parameters of an anonymous function as Rust patterns, and its body
+  defp lambda({:fn, _, [{:->, _, [params, body]}]}, types, ctx) do
+    {patterns, vars} =
+      Enum.zip(params, types)
+      |> Enum.map_reduce(%{}, fn {param, t}, acc ->
+        {code, bound} = emit_pattern(param, t, ctx)
+        {code, Map.merge(acc, bound)}
+      end)
+
+    {code, t, nested} =
+      emit_expr(body, %{
+        ctx
+        | vars: Map.merge(ctx.vars, vars),
+          expected: :any,
+          moves: MapSet.new()
+      })
+
+    {patterns, code, t, %{ctx | counter: nested.counter}}
+  end
+
   defp iter_elem_type({:map, k, v}), do: {:tuple, [k, v]}
   defp iter_elem_type({:set, t}), do: t
   defp iter_elem_type(:bytes), do: :u8
@@ -2519,8 +2958,41 @@ defmodule JamixirSDK.Compiler.RustCodegen do
         {:upcase, [x]} ->
           {"#{x}.to_uppercase().into_bytes()", :bytes}
 
+        {:downcase, [x]} ->
+          {"#{x}.to_lowercase().into_bytes()", :bytes}
+
+        {:reverse, [x]} ->
+          {"unicode_segmentation::UnicodeSegmentation::graphemes(#{x},true).rev().flat_map(str::bytes).collect::<Vec<u8>>()",
+           :bytes}
+
+        {:duplicate, [x, n]} ->
+          {"#{x}.repeat(usize::try_from(#{n}).unwrap()).into_bytes()", :bytes}
+
+        {:ends_with?, [x, part]} ->
+          {"#{x}.ends_with(#{part})", :bool}
+
+        {:split, [x]} ->
+          {"#{x}.split(__jam_rt::elixir_whitespace).filter(|s| !s.is_empty()).map(|s| s.as_bytes().to_vec()).collect::<Vec<_>>()",
+           {:list, :bytes}}
+
         {:trim, [x]} ->
-          {"#{x}.trim().as_bytes().to_vec()", :bytes}
+          {"#{x}.trim_matches(__jam_rt::elixir_trim).as_bytes().to_vec()", :bytes}
+
+        {:trim_leading, [x]} ->
+          {"#{x}.trim_start_matches(__jam_rt::elixir_trim).as_bytes().to_vec()", :bytes}
+
+        {:trim_trailing, [x]} ->
+          {"#{x}.trim_end_matches(__jam_rt::elixir_trim).as_bytes().to_vec()", :bytes}
+
+        {op, [x, n]} when op in [:pad_leading, :pad_trailing] ->
+          {"__jam_rt::pad(#{x}, #{n} as i128, \" \", #{op == :pad_leading})", :bytes}
+
+        {op, [x, n, pad]} when op in [:pad_leading, :pad_trailing] ->
+          {"__jam_rt::pad(#{x}, #{n} as i128, #{pad}, #{op == :pad_leading})", :bytes}
+
+        {:graphemes, [x]} ->
+          {"unicode_segmentation::UnicodeSegmentation::graphemes(#{x},true).map(|g| g.as_bytes().to_vec()).collect::<Vec<_>>()",
+           {:list, :bytes}}
 
         {:replace, [x, a, b]} ->
           {"#{x}.replace(#{a},#{b}).into_bytes()", :bytes}
@@ -2541,6 +3013,95 @@ defmodule JamixirSDK.Compiler.RustCodegen do
       end
 
     {code, t, c}
+  end
+
+  defp lower_remote_call(Map, :merge, [a, b], ctx) do
+    {ac, at, c} = emit_expr(a, %{ctx | expected: :any})
+    {bc, bt, c} = emit_expr(b, %{c | expected: at})
+    t = TS.unify(at, bt)
+
+    {"{ let mut __m = #{TS.coerce(ac, at, t)}; for (__k, __v) in #{TS.coerce(bc, bt, t)} { __m.insert(__k, __v); } __m }",
+     t, c}
+  end
+
+  # Map.fetch/2 gives {:ok, value} or :error: an Option in Rust
+  defp lower_remote_call(Map, :fetch, [map, key], ctx) do
+    {mc, {:map, kt, vt}, c} = emit_expr(map, %{ctx | expected: :any})
+    {kc, ka, c} = emit_expr(key, %{c | expected: kt})
+    {"{ let __m = #{mc}; __m.get(&#{TS.coerce(kc, ka, kt)}).cloned() }", {:option, vt}, c}
+  end
+
+  defp lower_remote_call(Map, :update!, [map, key, {:fn, _, _} = f], ctx) do
+    {mc, {:map, kt, vt}, c} = emit_expr(map, %{ctx | expected: :any})
+    {kc, ka, c} = emit_expr(key, %{c | expected: kt})
+    {[p], body, bt, c} = lambda(f, [vt], c)
+
+    {"{ let mut __m = #{mc}; let __k = #{TS.coerce(kc, ka, kt)}; let #{p} = __m.remove(&__k).expect(\"key not found\"); __m.insert(__k, #{TS.coerce(body, bt, vt)}); __m }",
+     {:map, kt, vt}, c}
+  end
+
+  defp lower_remote_call(Map, :put_new, [map, key, value], ctx) do
+    {mc, {:map, kt, vt}, c} = emit_expr(map, %{ctx | expected: :any})
+    {kc, ka, c} = emit_expr(key, %{c | expected: kt})
+    {vc, va, c} = emit_expr(value, %{c | expected: vt})
+    vt = if vt == :any, do: va, else: vt
+
+    {"{ let mut __m = #{mc}; __m.entry(#{TS.coerce(kc, ka, kt)}).or_insert(#{TS.coerce(vc, va, vt)}); __m }",
+     {:map, TS.unify(kt, ka), vt}, c}
+  end
+
+  defp lower_remote_call(Map, op, [map, keys], ctx) when op in [:take, :drop] do
+    {mc, {:map, kt, vt}, c} = emit_expr(map, %{ctx | expected: :any})
+    {kc, kst, c} = emit_expr(keys, %{c | expected: {:list, kt}})
+    keep = if op == :take, do: "", else: "!"
+
+    {"{ let __keys = #{TS.coerce(kc, kst, {:list, kt})}; (#{mc}).into_iter().filter(|(k, _)| #{keep}__keys.contains(k)).collect::<alloc::collections::BTreeMap<_, _>>() }",
+     {:map, kt, vt}, c}
+  end
+
+  defp lower_remote_call(Map, :new, [], ctx),
+    do: {"alloc::collections::BTreeMap::new()", {:map, :any, :any}, ctx}
+
+  defp lower_remote_call(Map, :new, [pairs], ctx),
+    do: emit_enum_call(:into, [pairs, {:%{}, [], []}], ctx)
+
+  defp lower_remote_call(Map, :new, [xs, f], ctx),
+    do:
+      emit_enum_call(
+        :into,
+        [{{:., [], [{:__aliases__, [], [:Enum]}, :map]}, [], [xs, f]}, {:%{}, [], []}],
+        ctx
+      )
+
+  defp lower_remote_call(Atom, :to_string, [atom], ctx) do
+    {code, _, c} = emit_expr(atom, %{ctx | expected: :atom})
+    {"(#{code}).to_vec()", :bytes, c}
+  end
+
+  # Integer.parse/1: the leading integer and the rest, or :error (None)
+  defp lower_remote_call(Integer, :parse, [text], ctx) do
+    {code, t, c} = emit_expr(text, %{ctx | expected: :bytes})
+
+    {"{ let __s = #{TS.coerce(code, t, :bytes)}; let __sign = usize::from(matches!(__s.first(), Some(b'+') | Some(b'-'))); let __end = __sign + __s[__sign..].iter().take_while(|b| b.is_ascii_digit()).count(); if __end == __sign { None } else { let __n = core::str::from_utf8(&__s[..__end]).unwrap().parse::<i128>().unwrap(); Some((__jam_rt::integer(__n), __s[__end..].to_vec())) } }",
+     {:option, {:tuple, [:wide, :bytes]}}, c}
+  end
+
+  defp lower_remote_call(Integer, op, [a, b], ctx) when op in [:floor_div, :mod] do
+    {ac, at, c} = emit_expr(a, %{ctx | expected: :wide})
+    {bc, bt, c} = emit_expr(b, %{c | expected: :wide})
+    x = TS.coerce(ac, at, :wide)
+    y = TS.coerce(bc, bt, :wide)
+
+    code =
+      case op do
+        :floor_div ->
+          "{ let __a = #{x}; let __b = #{y}; let __q = __a / __b; if __a % __b != 0 && ((__a < 0) != (__b < 0)) { __q - 1 } else { __q } }"
+
+        :mod ->
+          "{ let __a = #{x}; let __b = #{y}; let __r = __a % __b; if __r != 0 && ((__r < 0) != (__b < 0)) { __r + __b } else { __r } }"
+      end
+
+    {code, :wide, c}
   end
 
   defp lower_remote_call(Tuple, :to_list, [tuple], ctx) do
@@ -2573,7 +3134,7 @@ defmodule JamixirSDK.Compiler.RustCodegen do
   defp lower_remote_call(Kernel, fun, args, ctx), do: emit_expr({fun, [], args}, ctx)
 
   defp lower_remote_call(Enum, fun, args, ctx) do
-    emit_enum_call(fun, args, ctx)
+    emit_enum_call(fun, function_arguments(fun, args, ctx), ctx)
   end
 
   defp lower_remote_call(List, fun, args, ctx) do
@@ -2588,6 +3149,60 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     raise JamCompileError,
       file: ctx.ir.file,
       message: "Unsupported remote call `#{inspect(mod)}.#{fun}/#{length(args)}` in JAM PVM code."
+  end
+
+  # Enum operations whose last argument is a function, with that function's arity
+  @takes_function Map.merge(
+                    Map.new(
+                      ~w(map filter reject each any? all? find find_index find_value count flat_map group_by sort_by max_by min_by split_with take_while drop_while uniq_by dedup_by frequencies_by map_join chunk_by)a,
+                      &{&1, 1}
+                    ),
+                    %{reduce: 2, reduce_while: 2, map_reduce: 2, scan: 2, sort: 2, zip_with: 2}
+                  )
+
+  # A function held in a variable, returned by a call or captured with `&` becomes an
+  # anonymous function that calls it, the only form the Enum lowerings take.
+  defp function_arguments(fun, args, ctx) when is_map_key(@takes_function, fun) and args != [] do
+    {init, [last]} = Enum.split(args, -1)
+
+    last =
+      case {last, function_type(last, ctx)} do
+        {{:fn, _, _}, _} ->
+          last
+
+        {_, {:function, params, _}} ->
+          call_through(last, length(params))
+
+        {{name, _, scope}, _} when is_atom(name) and is_atom(scope) ->
+          call_through(last, @takes_function[fun])
+
+        _ ->
+          last
+      end
+
+    init ++ [last]
+  end
+
+  defp function_arguments(_fun, args, _ctx), do: args
+
+  defp function_type({name, _, scope}, ctx) when is_atom(name) and is_atom(scope),
+    do: Map.get(ctx.vars, name)
+
+  defp function_type({call, _, args} = expr, ctx)
+       when is_list(args) and call not in [:&, :%{}, :{}, :.., :<<>>, :fn] do
+    try do
+      {_, t, _} = emit_expr(expr, %{ctx | expected: :any})
+      t
+    rescue
+      _ -> nil
+    end
+  end
+
+  defp function_type(_, _), do: nil
+
+  defp call_through(callee, arity) do
+    params = for i <- 1..arity//1, do: {:"__fun#{i}", [], nil}
+    {:fn, [], [{:->, [], [params, {{:., [], [callee]}, [], params}]}]}
   end
 
   defp optional_default(code, t, [], c), do: {code, {:option, t}, c}
@@ -3238,6 +3853,115 @@ defmodule JamixirSDK.Compiler.RustCodegen do
 
   # --- Enum Module Calls ---
 
+  # Enum.map_join/2,3 is a join over a map
+  defp emit_enum_call(:map_join, [xs, f], ctx), do: emit_enum_call(:map_join, [xs, "", f], ctx)
+
+  defp emit_enum_call(:map_join, [xs, sep, f], ctx),
+    do:
+      emit_enum_call(
+        :join,
+        [{{:., [], [{:__aliases__, [], [:Enum]}, :map]}, [], [xs, f]}, sep],
+        ctx
+      )
+
+  # max_by/min_by keep the first element with the largest or smallest key, as Elixir does
+  defp emit_enum_call(op, [xs, {:fn, _, _} = f], ctx) when op in [:max_by, :min_by] do
+    {list, t, c} = emit_expr(xs, %{ctx | expected: :any})
+    et = iter_elem_type(t)
+    {[p], body, _, c} = lambda(f, [et], c)
+    better = if op == :max_by, do: ">", else: "<"
+
+    {"{ let mut __best = None; for __x in #{list} { let __k = { let #{p} = __x.clone(); #{body} }; let __take = match &__best { None => true, Some((__bk, _)) => __k #{better} *__bk }; if __take { __best = Some((__k, __x)); } } __best.expect(\"empty enumerable\").1 }",
+     et, c}
+  end
+
+  defp emit_enum_call(op, [xs, {:fn, _, _} = f], ctx)
+       when op in [:reject, :take_while, :drop_while, :find_index, :split_with, :uniq_by] do
+    {list, t, c} = emit_expr(xs, %{ctx | expected: :any})
+    et = iter_elem_type(t)
+    {[p], body, _, c} = lambda(f, [et], c)
+    test = "|__x| { let #{p} = (*__x).clone(); #{body} }"
+    iter = "(#{list}).into_iter()"
+
+    case op do
+      :reject ->
+        {"#{iter}.filter(|__x| !({ let #{p} = (*__x).clone(); #{body} })).collect::<Vec<_>>()",
+         {:list, et}, c}
+
+      :take_while ->
+        {"#{iter}.take_while(#{test}).collect::<Vec<_>>()", {:list, et}, c}
+
+      :drop_while ->
+        {"#{iter}.skip_while(#{test}).collect::<Vec<_>>()", {:list, et}, c}
+
+      :find_index ->
+        {"#{iter}.position(|__y| { let __x = &__y; let #{p} = (*__x).clone(); #{body} }).map(|i| i as u64)",
+         {:option, :u64}, c}
+
+      :split_with ->
+        {"{ let (__in, __out): (Vec<_>, Vec<_>) = #{iter}.partition(#{test}); (__in, __out) }",
+         {:tuple, [{:list, et}, {:list, et}]}, c}
+
+      :uniq_by ->
+        {"{ let mut __seen = alloc::collections::BTreeSet::new(); #{iter}.filter(|__x| __seen.insert({ let #{p} = (*__x).clone(); #{body} })).collect::<Vec<_>>() }",
+         {:list, et}, c}
+    end
+  end
+
+  # scan/2 starts from the first element; scan/3 from the given value
+  defp emit_enum_call(:scan, [xs, {:fn, _, _} = f], ctx) do
+    {list, t, c} = emit_expr(xs, %{ctx | expected: :any})
+    et = iter_elem_type(t)
+    {[px, pa], body, bt, c} = lambda(f, [et, et], c)
+
+    {"{ let mut __out: Vec<#{TS.rust_type(et, c.ir)}> = Vec::new(); for __x in #{list} { let __n = match __out.last().cloned() { None => __x, Some(__a) => { let #{px} = __x; let #{pa} = __a; #{TS.coerce(body, bt, et)} } }; __out.push(__n); } __out }",
+     {:list, et}, c}
+  end
+
+  defp emit_enum_call(:scan, [xs, init, {:fn, _, _} = f], ctx) do
+    {list, t, c} = emit_expr(xs, %{ctx | expected: :any})
+    et = iter_elem_type(t)
+    {start, st, c} = emit_expr(init, %{c | expected: :any})
+    at = if TS.int_type?(st), do: :wide, else: st
+    {[px, pa], body, bt, c} = lambda(f, [et, at], c)
+
+    {"{ let mut __acc = #{TS.coerce(start, st, at)}; let mut __out = Vec::new(); for __x in #{list} { let #{px} = __x; let #{pa} = __acc; __acc = #{TS.coerce(body, bt, at)}; __out.push(__acc.clone()); } __out }",
+     {:list, at}, c}
+  end
+
+  defp emit_enum_call(:dedup, [xs], ctx) do
+    {list, t, c} = emit_expr(xs, %{ctx | expected: :any})
+
+    {"{ let mut __v = (#{list}).into_iter().collect::<Vec<_>>(); __v.dedup(); __v }",
+     {:list, iter_elem_type(t)}, c}
+  end
+
+  # Enum.slice/2 with a range, as Elixir counts negative positions from the end
+  defp emit_enum_call(:slice, [xs, {:.., _, [first, last]}], ctx),
+    do: emit_enum_call(:slice, [xs, {:..//, [], [first, last, 1]}], ctx)
+
+  defp emit_enum_call(:slice, [xs, {:..//, _, [first, last, step]}], ctx) do
+    {list, t, c} = emit_expr(xs, %{ctx | expected: :any})
+    {f, _, c} = emit_expr(first, %{c | expected: :wide})
+    {l, _, c} = emit_expr(last, %{c | expected: :wide})
+    {s, _, c} = emit_expr(step, %{c | expected: :wide})
+
+    {"{ let __v = (#{list}).into_iter().collect::<Vec<_>>(); let __n = __v.len() as i128; let __s = (#{s}) as i128; assert!(__s > 0); let __f = (#{f}) as i128; let __l = (#{l}) as i128; let __f = if __f >= 0 { __f } else { (__f + __n).max(0) }; let __l = if __l >= 0 { __l } else { __l + __n }; let __amount = __l - __f + 1; if __f < __n && __amount > 0 { let __amount = __amount.min(__n - __f); __v.into_iter().skip(__f as usize).take(__amount as usize).step_by(__s as usize).collect::<Vec<_>>() } else { Vec::new() } }",
+     {:list, iter_elem_type(t)}, c}
+  end
+
+  # chunk_every/4: chunks of `count` every `step`; the last one is dropped or kept short
+  defp emit_enum_call(:chunk_every, [xs, count, step, leftover], ctx)
+       when leftover in [:discard, []] do
+    {list, t, c} = emit_expr(xs, %{ctx | expected: :any})
+    {n, _, c} = emit_expr(count, %{c | expected: :wide})
+    {s, _, c} = emit_expr(step, %{c | expected: :wide})
+    keep = leftover == []
+
+    {"{ let __v = (#{list}).into_iter().collect::<Vec<_>>(); let __n = usize::try_from(#{n}).unwrap(); let __s = usize::try_from(#{s}).unwrap(); assert!(__n > 0 && __s > 0); let mut __out = Vec::new(); let mut __i = 0; while __i < __v.len() { let __end = (__i + __n).min(__v.len()); if __end - __i < __n { if #{keep} { __out.push(__v[__i..__end].to_vec()); } break; } __out.push(__v[__i..__end].to_vec()); __i += __s; } __out }",
+     {:list, {:list, iter_elem_type(t)}}, c}
+  end
+
   defp emit_enum_call(:sort, [xs], ctx), do: emit_enum_call(:sort, [xs, :asc], ctx)
 
   defp emit_enum_call(:sort, [xs, dir], ctx) when dir in [:asc, :desc] do
@@ -3671,6 +4395,43 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     )
   end
 
+  # List.delete/2 removes the first equal element
+  defp emit_list_call(:delete, [list, value], ctx) do
+    {lc, lt, c} = emit_expr(list, %{ctx | expected: :any})
+    et = iter_elem_type(lt)
+    {vc, vt, c} = emit_expr(value, %{c | expected: et})
+
+    {"{ let mut __v = #{lc}; let __x = #{TS.coerce(vc, vt, et)}; if let Some(__i) = __v.iter().position(|y| *y == __x) { __v.remove(__i); } __v }",
+     lt, c}
+  end
+
+  # Negative positions count from the end; out of range does nothing, or appends for insert_at
+  defp emit_list_call(op, [list, index | rest], ctx)
+       when op in [:insert_at, :replace_at, :delete_at] do
+    {lc, lt, c} = emit_expr(list, %{ctx | expected: :any})
+    et = iter_elem_type(lt)
+    {ic, _, c} = emit_expr(index, %{c | expected: :wide})
+    base = "let mut __v = #{lc}; let __n = __v.len() as i128; let __i = (#{ic}) as i128;"
+
+    case {op, rest} do
+      {:insert_at, [value]} ->
+        {vc, vt, c} = emit_expr(value, %{c | expected: et})
+
+        {"{ #{base} let __at = if __i < 0 { (__n + __i + 1).max(0) } else { __i.min(__n) }; __v.insert(__at as usize, #{TS.coerce(vc, vt, et)}); __v }",
+         lt, c}
+
+      {:replace_at, [value]} ->
+        {vc, vt, c} = emit_expr(value, %{c | expected: et})
+
+        {"{ #{base} let __at = if __i < 0 { __n + __i } else { __i }; if __at >= 0 && __at < __n { __v[__at as usize] = #{TS.coerce(vc, vt, et)}; } __v }",
+         lt, c}
+
+      {:delete_at, []} ->
+        {"{ #{base} let __at = if __i < 0 { __n + __i } else { __i }; if __at >= 0 && __at < __n { __v.remove(__at as usize); } __v }",
+         lt, c}
+    end
+  end
+
   defp emit_list_call(:first, [list_ast], ctx) do
     {lc, lt, ctx1} = emit_expr(list_ast, %{ctx | expected: :any})
     {"(#{lc}).first().cloned()", {:option, iter_elem_type(lt)}, ctx1}
@@ -3682,6 +4443,12 @@ defmodule JamixirSDK.Compiler.RustCodegen do
   end
 
   # --- Local Calls (encode, decode, Kernel built-ins, module functions) ---
+
+  defp emit_local_call(:raise, [_module, [message: text]], meta, ctx),
+    do: emit_local_call(:raise, [text], meta, ctx)
+
+  defp emit_local_call(:raise, [_module, text], meta, ctx),
+    do: emit_local_call(:raise, [text], meta, ctx)
 
   defp emit_local_call(fun, [reason], _meta, ctx) when fun in [:raise, :exit] do
     {code, type, c} = emit_expr(reason, %{ctx | expected: :any})
@@ -3786,6 +4553,9 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     {code, et, ctx1}
   end
 
+  defp emit_local_call(:then, [value, fun], _meta, ctx),
+    do: emit_expr({{:., [], [fun]}, [], [value]}, ctx)
+
   defp emit_local_call(:min, [a, b], _meta, ctx) do
     {ac, at, ctx1} = emit_expr(a, %{ctx | expected: :any})
     {bc, bt, ctx2} = emit_expr(b, %{ctx1 | expected: at})
@@ -3800,10 +4570,18 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     {"core::cmp::max(#{TS.coerce(ac, at, t)}, #{TS.coerce(bc, bt, t)})", t, ctx2}
   end
 
+  defp emit_local_call(:inspect, [arg], _meta, ctx) do
+    {code, t, c} = emit_expr(arg, %{ctx | expected: :any})
+    {inspect_code(code, t, c), :bytes, c}
+  end
+
   defp emit_local_call(op, [arg], _meta, ctx) when op in [:to_string, :inspect] do
     {code, t, c} = emit_expr(arg, %{ctx | expected: :any})
 
     cond do
+      t == :atom ->
+        {"(#{code}).to_vec()", :bytes, c}
+
       TS.int_type?(t) or t == :bool ->
         {"alloc::string::ToString::to_string(&(#{code})).into_bytes()", :bytes, c}
 
@@ -4003,6 +4781,24 @@ defmodule JamixirSDK.Compiler.RustCodegen do
   end
 
   defp emit_pattern({:_, _, _}, _type, _ctx), do: {"_", %{}}
+
+  defp emit_pattern({:ok, inner_pat}, {:option, inner}, ctx) do
+    {ps, vars} = emit_pattern(inner_pat, inner, ctx)
+    {"Some(#{ps})", vars}
+  end
+
+  defp emit_pattern(:error, {:option, _}, _ctx), do: {"None", %{}}
+
+  # A tuple pattern on an optional value matches its Some side (Integer.parse/1, Map.fetch/2)
+  defp emit_pattern({a, _} = pat, {:option, inner}, ctx) when not is_atom(a) do
+    {ps, vars} = emit_pattern(pat, inner, ctx)
+    {"Some(#{ps})", vars}
+  end
+
+  defp emit_pattern({:{}, _, _} = pat, {:option, inner}, ctx) do
+    {ps, vars} = emit_pattern(pat, inner, ctx)
+    {"Some(#{ps})", vars}
+  end
 
   defp emit_pattern({var_name, _, vctx}, type, _ctx)
        when is_atom(var_name) and is_atom(vctx) do
@@ -4287,7 +5083,7 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     {take_field(size_code(n)), value, type}
   end
 
-  defp binary_field(%{bits: bits, endian: endian}) do
+  defp binary_field(%{bits: bits, endian: endian} = mods) do
     width = size_code(bits || 8)
 
     take =
@@ -4296,7 +5092,15 @@ defmodule JamixirSDK.Compiler.RustCodegen do
 
     iter = if endian == :little, do: ".rev()", else: ""
     value = "__field.iter()#{iter}.fold(0u64, |v, b| (v << 8) | *b as u64)"
-    {take, value, :u64}
+
+    if Map.get(mods, :signed) do
+      # Two's complement of the field's width, extended to 128 bits
+      {take,
+       "{ let __u = #{value}; let __shift = 128 - __bits as u32; (((__u as i128) << __shift) >> __shift) }",
+       :wide}
+    else
+      {take, value, :u64}
+    end
   end
 
   defp take_field(len) do
@@ -4310,7 +5114,7 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     mods =
       Enum.reduce(
         flatten_bitstring_mods(ast),
-        %{binary: false, bits: nil, size: nil, endian: :big},
+        %{binary: false, bits: nil, size: nil, endian: :big, signed: false},
         fn
           n, acc when is_integer(n) ->
             %{acc | bits: n, size: n}
@@ -4326,6 +5130,9 @@ defmodule JamixirSDK.Compiler.RustCodegen do
 
           {type, _, _}, acc when type in [:integer, :unsigned] ->
             acc
+
+          {:signed, _, _}, acc ->
+            %{acc | signed: true}
 
           {:size, _, [n]}, acc ->
             %{acc | size: n, bits: n}

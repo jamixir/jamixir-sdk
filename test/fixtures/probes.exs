@@ -13,6 +13,7 @@ max = 18_446_744_073_709_551_615
 a = "<<a::little-unsigned-64>> = payload\n"
 ab = "<<a::little-unsigned-64, b::little-unsigned-64>> = payload\n"
 out = "|> Bytes.from_u64_le()"
+h = fn text -> Base.encode16(text, case: :lower) end
 
 [
   # Integers
@@ -266,5 +267,291 @@ if x == :big, do: "B", else: "S"', u.([1, 5])},
    u.([5])},
   {"stack_depth", "",
    "defp chain(0, h), do: h\ndefp chain(n, h), do: Crypto.blake2b_256(chain(n - 1, h) <> <<n::little-unsigned-64>>)",
-   a <> "chain(a, payload)", u.([10, 128, 129, 2000, 50000])}
+   a <> "chain(a, payload)", u.([10, 1023, 1024, 50000])},
+  # Variations of the constructs above: other forms, edges and inputs
+  # Integers: signed values, the edges of the two ranges
+  {"sub_var_then_compare", "", "", ab <> ~S'x = a - b
+if x < 0, do: "neg", else: "pos"', two.([{3, 5}, {5, 3}])},
+  {"sub_then_add_back", "", "", ab <> "((a - b) + b) #{out}", two.([{3, 5}])},
+  {"negate_var", "", "", a <> "x = -a\nabs(x) #{out}", u.([5])},
+  {"signed_compare", "", "", ab <> ~S'if 0 - a < b, do: "less", else: "not less"',
+   two.([{5, 1}])},
+  {"u64_max_minus_one", "", "", a <> "(a - 1) #{out}", u.([max, 10])},
+  {"u64_above_i64", "", "", a <> ~S'if a > 9223372036854775807, do: "high", else: "low"',
+   u.([max, 1])},
+  {"literal_max_minus", "", "", a <> "(18446744073709551615 - a) #{out}", u.([0, 1])},
+  {"abs_i64_min", "", "", a <> "x = 0 - a\nabs(x) #{out}", u.([9_223_372_036_854_775_808])},
+  {"signed_rem", "", "", a <> "rem(0 - a, 3) #{out}", u.([7])},
+  {"floor_div", "", "", a <> "Integer.floor_div(0 - a, 2) #{out}", u.([7])},
+  {"bsr_negative", "", "", a <> "((0 - a) >>> 1) #{out}", u.([4])},
+  {"band_negative", "", "", a <> "((0 - a) &&& 255) #{out}", u.([1])},
+  {"pow_negative_base", "", "", a <> "Integer.pow(0 - a, 3) #{out}", u.([2])},
+  {"negative_to_string", "", "", a <> "Integer.to_string(0 - a)", u.([5])},
+  {"sum_overflow", "", "", a <> "Enum.sum([a, a]) #{out}", u.([max, 3])},
+  {"mixed_add_overflow", "", "", ab <> "(a + b - b) #{out}", two.([{max, 1}])},
+  {"mul_u64_edge", "", "", a <> "(a * 2) #{out}", u.([9_223_372_036_854_775_808, 3])},
+  {"shift_left_overflow", "", "", a <> "(a <<< 1) #{out}", u.([9_223_372_036_854_775_808])},
+  {"large_u64_div", "", "", ab <> "div(a, b) #{out}", two.([{max, 2}])},
+  # Recursion
+  {"tail_loop", "", "defp loop(0, acc), do: acc\ndefp loop(n, acc), do: loop(n - 1, acc + 2)",
+   a <> "loop(a, 0) #{out}", u.([100, 10000, 1_000_000])},
+  {"build_list", "", "defp build(0), do: []\ndefp build(n), do: [n | build(n - 1)]",
+   a <> "build(a) |> length() #{out}", u.([100, 500])},
+  {"recursion_100", "", "defp depth(0), do: 0\ndefp depth(n), do: 1 + depth(n - 1)",
+   a <> "depth(a) #{out}", u.([100, 127, 128, 129, 1000])},
+  {"tail_with_case", "", ~S'defp count_down(n, acc) do
+  case n do
+    0 -> acc
+    _ -> count_down(n - 1, [n | acc])
+  end
+end', a <> "count_down(a, []) |> length() #{out}", u.([1000])},
+  # Atoms
+  {"atom_in_tuple", "", ~S'defp status(n) when n > 1, do: {:big, n}
+defp status(n), do: {:small, n}', a <> ~S'case status(a) do
+  {:big, _} -> "B"
+  {:small, _} -> "S"
+end', u.([1, 5])},
+  {"atom_member", "", "", a <> ~S'x = if a > 1, do: :x, else: :z
+if Enum.member?([:x, :y], x), do: "in", else: "out"', u.([1, 5])},
+  {"atom_to_string", "", "", a <> ~S'x = if a > 1, do: :hello, else: :bye
+Atom.to_string(x)', u.([1, 5])},
+  {"atom_order", "", "", a <> ~S'x = if a > 1, do: :zeta, else: :alpha
+if x > :beta, do: "after", else: "before"', u.([1, 5])},
+  {"atom_interpolation", "", "", a <> ~S'x = if a > 1, do: :ok, else: :error
+"result=#{x}"', u.([1, 5])},
+  # Binaries
+  {"size_16", "", "",
+   "<<n::16-little, data::binary-size(n), rest::binary>> = payload\nrest <> data",
+   [h.(<<2, 0, ?x, ?y, ?z>>)]},
+  {"size_too_big", "", "", "<<n::8, data::binary-size(n), _::binary>> = payload\ndata",
+   [h.(<<9, ?x>>)]},
+  {"default_big_endian", "", "", "<<x::32, _::binary>> = payload\nBytes.from_u64_le(x)",
+   [h.(<<0, 0, 1, 2, 9>>)]},
+  {"signed_field", "", "", "<<x::signed-little-64>> = payload\nInteger.to_string(x)", u.([max])},
+  {"build_big_endian", "", "", a <> "<<a::16-big, a::8>>", u.([258])},
+  {"case_binary_head", "", "", ~S'case payload do
+  <<1, rest::binary>> -> "one:" <> rest
+  <<2, _::binary>> -> "two"
+  _ -> "other"
+end', [h.(<<1, ?a>>), h.(<<2>>), h.(<<3>>)]},
+  {"binary_size_var_in_case", "", "", ~S'case payload do
+  <<n, data::binary-size(n)>> -> data
+  _ -> "nomatch"
+end', [h.(<<2, ?a, ?b>>), h.(<<2, ?a, ?b, ?c>>)]},
+  # Maps
+  {"map_40_keys", "", "",
+   a <>
+     "m = Map.new(1..40, fn i -> {i * 7 |> rem(41), i} end)\nm |> Map.keys() |> Enum.take(3) |> Enum.sum() #{out}",
+   u.([1])},
+  {"map_iteration_order_binary", "", "", a <> ~S'm = %{"b" => 2, "a" => 1, "c" => a}
+m |> Enum.map(fn {k, _} -> k end) |> Enum.join("")', u.([3])},
+  {"map_has_key_merge", "", "",
+   a <>
+     "m = Map.merge(%{1 => 1}, %{2 => a})\nif Map.has_key?(m, 2), do: Map.get(m, 2) |> Bytes.from_u64_le(), else: <<>>",
+   u.([9])},
+  {"map_nested", "", "", a <> "m = %{x: %{y: a}}\nm.x.y #{out}", u.([4])},
+  {"map_comprehension_filter", "", "",
+   a <> "for({k, v} <- %{1 => 10, 2 => 20, 3 => a}, v > 15, do: k) |> Enum.sum() #{out}",
+   u.([30])},
+  {"map_fetch", "", "", a <> ~S'case Map.fetch(%{1 => a}, 2) do
+  {:ok, v} -> Bytes.from_u64_le(v)
+  :error -> "missing"
+end', u.([1])},
+  {"map_update_bang", "", "", a <> "Map.update!(%{k: 1}, :k, &(&1 + a)) |> Map.get(:k) #{out}",
+   u.([4])},
+  # Strings
+  {"string_length_accent", "", "", ~S'String.length("ação") |> Bytes.from_u64_le()', [""]},
+  {"string_upcase_unicode", "", "", ~S'String.upcase("ação straße")', [""]},
+  {"string_reverse_combining", "", "", ~S'String.reverse("aéb")', [""]},
+  {"string_split_whitespace", "", "", ~S'String.split(" a  b ") |> Enum.join("|")', [""]},
+  {"string_split_empty_parts", "", "",
+   ~S'String.split("a,b,,c", ",") |> length() |> Bytes.from_u64_le()', [""]},
+  {"string_slice_negative", "", "", ~S'String.slice("hello", -3, 2)', [""]},
+  {"string_to_integer_negative", "", "",
+   ~S'String.to_integer(payload) |> abs() |> Bytes.from_u64_le()', [h.("-42"), h.("4x")]},
+  {"integer_parse", "", "", ~S'case Integer.parse(payload) do
+  {n, rest} -> Integer.to_string(n) <> "/" <> rest
+  :error -> "error"
+end', [h.("12abc"), h.("x")]},
+  {"inspect_list", "", "", a <> "inspect([a, 2])", u.([1])},
+  {"inspect_tuple", "", "", a <> "inspect({:ok, a})", u.([1])},
+  {"inspect_binary", "", "", ~S'inspect(payload)', [h.("hi")]},
+  {"string_pad", "", "", a <> ~S'String.pad_leading(Integer.to_string(a), 5, "0")', u.([42])},
+  {"string_duplicate", "", "", a <> ~S'String.duplicate("ab", a)', u.([3])},
+  # Enum
+  {"sort_custom_fn", "", "", a <> "Enum.sort([3, a, 2], &(&1 >= &2)) |> hd() #{out}", u.([1, 9])},
+  {"sort_by_stable", "", "",
+   a <>
+     "[{1, :a}, {0, :b}, {1, :c}] |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1)) |> Enum.map(&Atom.to_string/1) |> Enum.join()",
+   u.([1])},
+  {"max_empty", "", "", a <> "Enum.filter([1, 2], &(&1 > a)) |> Enum.max() #{out}", u.([0, 5])},
+  {"at_negative", "", "", a <> "Enum.at([1, 2, a], -1) #{out}", u.([7])},
+  {"min_max_by", "", "", a <> "{x, _} = Enum.max_by([{1, 5}, {2, a}], &elem(&1, 1))\nx #{out}",
+   u.([9, 1])},
+  {"dedup_scan", "", "",
+   a <> "[1, 1, a, a, 2] |> Enum.dedup() |> Enum.scan(&(&1 + &2)) |> List.last() #{out}",
+   u.([5])},
+  {"split_with", "", "",
+   a <>
+     "{l, r} = Enum.split_with([1, 2, 3, a], &(rem(&1, 2) == 0))\n(length(l) * 10 + length(r)) #{out}",
+   u.([4])},
+  {"chunk_step_discard", "", "",
+   a <> "Enum.chunk_every([1, 2, 3, a], 2, 1, :discard) |> length() #{out}", u.([4])},
+  {"list_ops", "", "",
+   a <>
+     "[1, 2, 3] |> List.insert_at(1, a) |> List.replace_at(0, 9) |> List.delete(3) |> Enum.sum() #{out}",
+   u.([5])},
+  {"reduce_capture_plus", "", "", a <> "Enum.reduce(1..a, 0, &+/2) #{out}", u.([10])},
+  {"slice_range", "", "", a <> "Enum.slice([1, 2, 3, a], 1..-1//1) |> Enum.sum() #{out}",
+   u.([4])},
+  # Functions
+  {"closure_two_vars", "", "defp scaler(m, k), do: fn x -> x * m + k end",
+   ab <> "f = scaler(a, b)\nEnum.map([1, 2], f) |> Enum.sum() #{out}", two.([{3, 1}])},
+  {"higher_order_capture", "",
+   "defp twice(x), do: x * 2\ndefp apply_all(list, f), do: Enum.map(list, f)",
+   a <> "apply_all([1, a], &twice/1) |> Enum.sum() #{out}", u.([5])},
+  {"then", "", "", a <> "a |> then(fn x -> x + 1 end) #{out}", u.([5])},
+  {"fn_returning_fn", "", "", a <> "f = fn x -> fn y -> x + y end end\nf.(a).(1) #{out}",
+   u.([5])},
+  # Guards and control
+  {"guard_rem", "",
+   "defp parity(n) when rem(n, 2) == 0, do: \"even\"\ndefp parity(_), do: \"odd\"",
+   a <> "parity(a)", u.([2, 3])},
+  {"guard_byte_size", "",
+   "defp kind(b) when byte_size(b) > 2, do: \"long\"\ndefp kind(_), do: \"short\"",
+   "kind(payload)", [h.("abc"), h.("a")]},
+  {"guard_in_range", "", "defp band(n) when n in 1..10, do: \"low\"\ndefp band(_), do: \"high\"",
+   a <> "band(a)", u.([5, 50])},
+  {"case_guard", "", "", a <> ~S'case a do
+  n when n > 5 -> "big"
+  _ -> "small"
+end', u.([9, 1])},
+  {"map_pattern_head", "", ~S'defp kind(%{type: :a}), do: "A"
+defp kind(_), do: "other"', a <> ~S'm = if a > 1, do: %{type: :a}, else: %{type: :b}
+kind(m)', u.([5, 1])},
+  {"raise_message", "", "", a <> ~S'if a == 0, do: raise(ArgumentError, "zero")
+"ok"', u.([0, 1])},
+  {"with_else_multi", "", "",
+   a <> ~S'with {:ok, x} <- (if a > 1, do: {:ok, a}, else: {:error, :small}),
+     true <- x < 10 do
+  "fine"
+else
+  {:error, :small} -> "small"
+  false -> "big"
+end', u.([1, 5, 50])},
+  # Modules
+  {"helper_chain_ordered",
+   "defmodule XHelperD do\n  use JamixirSDK.Helpers\n  @k 10\n  def g(x), do: h(x) * @k\n  defp h(x), do: x + 1\nend\ndefmodule XHelperC do\n  use JamixirSDK.Helpers\n  def f(x), do: XHelperD.g(x) + 1\nend",
+   "", a <> "XHelperC.f(a) #{out}", u.([2])},
+  {"recursion_tail_hash_loop", "",
+   "defp spin(0, h), do: h\ndefp spin(n, h), do: spin(n - 1, Crypto.blake2b_256(h))",
+   a <> "spin(a, payload)", u.([10, 5000])},
+  {"recursion_tail_case", "", ~S'defp count_down(n, acc) do
+  case n do
+    0 -> acc
+    _ -> count_down(n - 1, acc + n)
+  end
+end', a <> "count_down(a, 0) #{out}", u.([5000, 200_000])},
+  {"recursion_tail_cons", "", ~S'defp count_down(n, acc) do
+  case n do
+    0 -> acc
+    _ -> count_down(n - 1, [n | acc])
+  end
+end', a <> "count_down(a, []) |> Enum.sum() #{out}", u.([10, 1000])},
+  {"recursion_tail_if_with", "", ~S'defp walk(n, acc) do
+  with true <- n > 0 do
+    if rem(n, 2) == 0, do: walk(n - 1, acc + 2), else: walk(n - 1, acc + 1)
+  else
+    _ -> acc
+  end
+end', a <> "walk(a, 0) #{out}", u.([50000])},
+  {"recursion_non_tail", "", "defp depth(0), do: 0\ndefp depth(n), do: 1 + depth(n - 1)",
+   a <> "depth(a) #{out}", u.([100, 1022, 1023, 1024, 5000])},
+  {"recursion_mutual", "",
+   "defp ev(0), do: 1\ndefp ev(n), do: od(n - 1)\ndefp od(0), do: 0\ndefp od(n), do: ev(n - 1)",
+   a <> "ev(a) #{out}", u.([10, 1022, 1023, 5000])},
+  {"recursion_build_list", "", "defp build(0), do: []\ndefp build(n), do: [n | build(n - 1)]",
+   a <> "build(a) |> Enum.sum() #{out}", u.([100, 1000])},
+  {"recursion_cons_many", "", "", ab <> "[a, b | [1, 2]] |> Enum.sum() #{out}", two.([{3, 4}])},
+  {"recursion_closure_var_map", "", "defp scaler(m, k), do: fn x -> x * m + k end",
+   ab <> "f = scaler(a, b)\nEnum.map([1, 2], f) |> Enum.sum() #{out}", two.([{3, 1}])},
+  {"recursion_capture_to_helper", "",
+   "defp twice(x), do: x * 2\ndefp apply_all(list, f), do: Enum.map(list, f)",
+   a <> "apply_all([1, a], &twice/1) |> Enum.sum() #{out}", u.([5])},
+  {"recursion_fn_var_reduce", "", "",
+   a <> "add = fn x, acc -> x + acc end\nEnum.reduce([1, 2, a], 0, add) #{out}", u.([5])},
+  {"recursion_fn_var_filter", "", "",
+   a <> "big? = fn x -> x > 2 end\nEnum.filter([1, 2, 3, a], big?) |> length() #{out}", u.([5])},
+  {"recursion_then", "", "", a <> "a |> then(fn x -> x + 1 end) #{out}", u.([5])},
+  # Functions added with the language guide
+  {"map_put_new_take_drop", "", "",
+   a <>
+     "m = %{1 => a, 2 => 2, 3 => 3} |> Map.put_new(1, 9) |> Map.put_new(4, 4)\n(Map.take(m, [1, 4]) |> Map.values() |> Enum.sum()) * 100 + (Map.drop(m, [1, 4]) |> map_size()) #{out}",
+   u.([7])},
+  {"list_delete_at", "", "",
+   a <> "[1, 2, 3, a] |> List.delete_at(-1) |> List.delete_at(9) |> Enum.sum() #{out}", u.([7])},
+  {"string_case_and_edges", "", "",
+   ~S'String.downcase("ÁBC") <> "|" <> String.trim_leading("  x ") <> "|" <> String.trim_trailing(" y  ") <> "|" <> (if String.ends_with?(payload, "z"), do: "z", else: "-")',
+   [h.("xyz"), h.("ab")]},
+  {"string_trim_nonbreaking", "", "",
+   ~S'String.trim(payload) <> "|" <> Enum.join(String.split(payload), ",")',
+   [h.(" a b "), h.(" \t x   y \n")]},
+  {"string_graphemes_pad_trailing", "", "",
+   ~S'(String.graphemes("aé") |> length() |> Integer.to_string()) <> String.pad_trailing("ab", 5, "xy")',
+   [""]},
+  {"integer_mod_floor_div", "", "",
+   ab <> "(Integer.mod(0 - a, b) * 100 + Integer.floor_div(a, b)) |> abs() #{out}",
+   two.([{7, 3}, {9, 3}])},
+  {"enum_reject_while_index", "", "",
+   a <>
+     "l = [1, 5, 2, a, 3]\n(Enum.reject(l, &(&1 > 4)) |> length()) * 1000 + (Enum.take_while(l, &(&1 < 5)) |> length()) * 100 + (Enum.drop_while(l, &(&1 < 5)) |> length()) * 10 + Enum.find_index(l, &(&1 == a)) #{out}",
+   u.([9])},
+  {"enum_uniq_by_map_join", "", "",
+   a <>
+     ~S'Enum.uniq_by([{1, :a}, {2, :b}, {1, :c}, {a, :d}], &elem(&1, 0)) |> Enum.map_join("-", fn {n, _} -> Integer.to_string(n) end)',
+   u.([2, 5])},
+  {"inspect_values", "", "",
+   a <>
+     ~S'inspect(%{b: a, a: 1}) <> " " <> inspect([[1], [a]]) <> " " <> inspect([104, 105]) <> " " <> inspect({:ok, "x\"y"}) <> " " <> inspect(<<0, a>>) <> " " <> inspect(:"two words") <> " " <> inspect(%{"k" => nil})',
+   u.([2])},
+  {"inspect_escapes", "", "", ~S'inspect(payload)',
+   [h.("a\nb\t\\\#{c}"), h.("é "), h.(<<255, 1>>)]},
+  {"signed_fields", "", "",
+   "<<x::signed-little-32, y::signed-16, _::binary>> = payload\nInteger.to_string(x) <> \",\" <> Integer.to_string(y)",
+   [h.(<<255, 255, 255, 255, 128, 0, 9>>), h.(<<1, 0, 0, 0, 0, 1>>)]},
+  {"map_pattern_guard", "", ~S'defp size(%{n: n}) when n > 10, do: "big"
+defp size(%{n: _}), do: "small"', a <> "size(%{n: a})", u.([5, 50])},
+  {"case_map_pattern", "", "", a <> ~S'case %{kind: 1, amount: a} do
+  %{kind: 2} -> "refund"
+  %{kind: 1, amount: n} when n > 100 -> "large"
+  %{kind: 1} -> "small"
+end', u.([5, 500])},
+  {"mixed_map", "", "", a <> "map_size(%{kind: :pay, amount: a}) #{out}", u.([1])},
+  {"comparisons_and_type_guards", "", ~S'defp kind(x) when is_list(x), do: 1
+defp kind(x) when is_map(x), do: 2
+defp kind(x) when is_tuple(x), do: 3
+defp kind(x) when is_atom(x), do: 4
+defp kind(x) when is_boolean(x), do: 5
+defp kind(_), do: 6',
+   a <>
+     "(if a != 3 and a <= 9, do: 100, else: 0) + kind([a]) * 10 + kind(%{a => 1}) + kind({a}) + kind(:x) + kind(a > 1) #{out}",
+   u.([2, 3])},
+  {"exit_reason", "", "", a <> ~S'if a == 0, do: exit("stop")
+payload', u.([0, 1])},
+  {"enum_any_all_min_by", "", "",
+   a <>
+     "l = [{1, 9}, {2, a}, {3, 9}]\n{k, _} = Enum.min_by(l, &elem(&1, 1))\nk * 100 + (if Enum.any?(l, fn {_, v} -> v > 8 end), do: 10, else: 0) + (if Enum.all?(l, fn {x, _} -> x > 0 end), do: 1, else: 0) #{out}",
+   u.([1, 9])},
+  {"map_to_list_mapset_ops", "", "",
+   a <>
+     "s = MapSet.new([1, 2]) |> MapSet.put(a) |> MapSet.delete(1)\nlength(Map.to_list(%{1 => 2, 3 => a})) * 100 + length(MapSet.to_list(s)) * 10 + (if MapSet.member?(s, a), do: 1, else: 0) #{out}",
+   u.([5])},
+  {"bitwise_functions", "", "",
+   ab <>
+     "Bitwise.bor(a, b) + Bitwise.bxor(a, b) * 100 + Bitwise.bsl(a, 2) * 10000 + Bitwise.bsr(b, 1) #{out}",
+   two.([{12, 10}])},
+  {"strict_equality", "", "",
+   ab <> ~S'if a === b and not (a !== b), do: "same", else: "different"', two.([{3, 3}, {3, 4}])},
+  {"mixed_list", "", "", a <> "length([1, [a]]) #{out}", u.([1])},
+  {"bitwise_xor_operator", "", "", ab <> "(a ^^^ b) #{out}", two.([{12, 10}])}
 ]

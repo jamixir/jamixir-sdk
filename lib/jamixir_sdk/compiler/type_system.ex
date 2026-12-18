@@ -274,6 +274,22 @@ defmodule JamixirSDK.Compiler.TypeSystem do
       expected == :unit ->
         "{ let _ = #{code}; () }"
 
+      match?({:function, _, _}, actual) and match?({:function, _, _}, expected) and
+          length(elem(actual, 1)) == length(elem(expected, 1)) ->
+        {:function, from_args, from_ret} = actual
+        {:function, to_args, to_ret} = expected
+        # An unknown result is a u64 in Rust (see rust_type/2)
+        to_ret = if to_ret == :any, do: :u64, else: to_ret
+        ir = %JamixirSDK.Compiler.IR.ModuleIR{}
+        names = for i <- 1..length(to_args)//1, do: "__p#{i}"
+        params = Enum.zip_with(names, to_args, &"#{&1}: #{rust_type(&2, ir)}") |> Enum.join(", ")
+
+        call =
+          Enum.zip_with([names, to_args, from_args], fn [n, t, f] -> coerce(n, t, f) end)
+          |> Enum.join(", ")
+
+        "{ let __f = #{code}; alloc::rc::Rc::new(move |#{params}| #{coerce("__f(#{call})", from_ret, to_ret)}) as #{rust_type(expected, ir)} }"
+
       expected == :bytes and actual in [:hash32, :sig64, :memo] ->
         "(#{code}).to_vec()"
 

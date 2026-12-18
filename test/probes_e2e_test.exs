@@ -27,8 +27,9 @@ defmodule JamixirSDK.ProbesE2ETest do
 
         if name == "stack_depth" do
           <<depth::little-64>> = payload
-          assert build.inspection.stack_bytes == 131_072
-          assert result["outcome"] == if(depth <= 128, do: "halt", else: "panic")
+          # 4 MiB of stack allow 1024 pending calls: refine's call and 1023 nested ones
+          assert build.inspection.stack_bytes == 4_194_304
+          assert result["outcome"] == if(depth <= 1023, do: "halt", else: "panic")
         end
       end
     end

@@ -4,7 +4,7 @@ defmodule JamixirSDK.ProbeSupportTest do
 
   test "every probe has inputs and every refusal has a source location and guidance" do
     probes = Probes.all()
-    assert length(Enum.uniq_by(probes, &elem(&1, 0))) == 125
+    assert length(Enum.uniq_by(probes, &elem(&1, 0))) == length(probes)
 
     for {name, _, _, _, inputs} <- probes do
       assert inputs != [], name
@@ -21,7 +21,11 @@ defmodule JamixirSDK.ProbeSupportTest do
     end
   end
 
-  test "the published language table matches the tested probes" do
-    assert File.read!("docs/LANGUAGE.md") == Probes.language()
+  test "the published language page matches the compiler and the probes" do
+    assert File.read!("docs/LANGUAGE.md") == JamixirSDK.Language.page()
+  end
+
+  test "a probe uses every standard function that the compiler accepts" do
+    assert JamixirSDK.Language.untested() == []
   end
 end

@@ -23,23 +23,38 @@ defmodule JamixirSDK.Compiler.Definition do
       )
     end
 
-    original = if recursive, do: {:__jam_frame__, [line: env.line], [raw]}, else: raw
-    checked = raw |> JamixirSDK.Compiler.RustCodegen.desugar_pipes() |> rewrite()
-
     checked =
-      if recursive do
-        quote do
-          JamixirSDK.Runtime.frame(JamixirSDK.Runtime.stack(@jam_opts), fn -> unquote(checked) end)
-        end
-      else
-        checked
-      end
+      raw
+      |> JamixirSDK.Compiler.RustCodegen.desugar_pipes()
+      |> JamixirSDK.Compiler.Calls.mark(name, length(args || []))
+      |> simulate(name)
+      |> rewrite()
 
     quote do
-      @jam_source {unquote(Macro.escape(original))}
+      @jam_source {unquote(Macro.escape(raw))}
       Kernel.unquote(kind)(unquote(head), unquote(Keyword.put(body, :do, checked)))
       Module.delete_attribute(__MODULE__, :jam_source)
     end
+  end
+
+  # The BEAM keeps tail calls; every other call to a service or helper function counts a frame.
+  @known ~w(Enum Map List String Integer Keyword MapSet Tuple Bitwise Base Kernel Access Atom JamixirSDK Host Bytes Crypto Storage Codec Math)a
+
+  defp simulate(ast, name) do
+    Macro.postwalk(ast, fn
+      {:__jam_tail__, m, args} ->
+        {name, m, args}
+
+      {:__jam_call__, _, [call]} ->
+        quote do: JamixirSDK.Runtime.frame(fn -> unquote(call) end)
+
+      {{:., _, [{:__aliases__, _, [first | _]} = mod, _]}, _, args} = call
+      when is_list(args) and first not in @known ->
+        quote do: JamixirSDK.Runtime.remote(unquote(mod), fn -> unquote(call) end)
+
+      node ->
+        node
+    end)
   end
 
   defp non_tail?({:__block__, _, exprs}, name, arity) do
@@ -99,6 +114,16 @@ defmodule JamixirSDK.Compiler.Definition do
 
   defp rewrite({{:., _, [{:__aliases__, _, [:String]}, :to_integer]}, _, [input]}) do
     quote do: JamixirSDK.Runtime.integer!(String.to_integer(unquote(rewrite(input))))
+  end
+
+  defp rewrite({:inspect, _, [value]}) do
+    quote do
+      Kernel.inspect(unquote(rewrite(value)),
+        limit: :infinity,
+        printable_limit: :infinity,
+        custom_options: [sort_maps: true]
+      )
+    end
   end
 
   defp rewrite({{:., _, [{:__aliases__, _, [:Integer]}, :pow]}, m, args}),

@@ -171,12 +171,13 @@ before conversion to a wire type. Overflow, division by zero and shift counts
 outside 0–63 raise `ArithmeticError` on the BEAM and panic on the PVM.
 `Bytes.from_u64_le/1` writes the low 64 bits, including for negative results.
 
-The default stack is 128 KiB. Set `use JamixirSDK.Service, stack: 262_144` to
-choose a size in bytes, in multiples of 4096. Direct non-tail recursion emits a
-warning and has a conservative limit of one nested call per KiB on both runtimes.
-The BLAKE2b chain probe succeeds at depth 128 and fails at 129 with the default.
-Actual stack usage varies by function. Large frames or mutual recursion can run
-out earlier. Prefer bounded reductions for large inputs.
+A function that calls itself as its last step compiles to a loop: its depth has
+no limit. Every other call to a service or helper function that is still pending
+counts against the stack, one per 4 KiB, and both runtimes stop at the same depth.
+The default stack, 4 MiB, allows 1023 nested calls (the BLAKE2b chain probe succeeds
+at depth 1023 and fails at 1024). `use JamixirSDK.Service, stack: 16_773_120`, the
+largest, allows 4094. A larger stack costs no gas. The measured frames go up to
+about 1 KiB per level, so 4 KiB leaves room for the calls at the deepest level.
 
 ## Sharing service code
 

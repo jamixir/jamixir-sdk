@@ -64,6 +64,10 @@ defmodule JamixirSDK.Helpers do
         params = for i <- 1..n//1, do: {:"__capture#{i}", m, nil}
         {:fn, m, [{:->, m, [params, {name, m, params}]}]}
 
+      {:&, m, [{:/, _, [{{:., _, [_, _]} = callee, _, _}, n]}]} when is_integer(n) ->
+        params = for i <- 1..n//1, do: {:"__capture#{i}", m, nil}
+        {:fn, m, [{:->, m, [params, {callee, m, params}]}]}
+
       {:&, m, [expr]} when not is_integer(expr) ->
         {body, count} =
           Macro.prewalk(expr, 0, fn
