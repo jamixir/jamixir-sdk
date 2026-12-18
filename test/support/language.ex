@@ -123,8 +123,8 @@ defmodule JamixirSDK.Language do
     what to use instead. `mix test.e2e` runs every probe of this page on both and checks
     that they give the same result, or fail on both.
 
-    This page is generated from the compiler and the probes: it lists every public function of
-    the standard modules that a service can use. Regenerate it with
+    This page is generated from the compiler and the probes, with Elixir #{System.version()}: it
+    lists every public function of the standard modules of that version. Regenerate it with
     `MIX_ENV=test mix run -e 'File.write!("docs/LANGUAGE.md", JamixirSDK.Language.page())'`.
 
     ## Limits
