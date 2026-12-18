@@ -553,5 +553,82 @@ payload', u.([0, 1])},
   {"strict_equality", "", "",
    ab <> ~S'if a === b and not (a !== b), do: "same", else: "different"', two.([{3, 3}, {3, 4}])},
   {"mixed_list", "", "", a <> "length([1, [a]]) #{out}", u.([1])},
-  {"bitwise_xor_operator", "", "", ab <> "(a ^^^ b) #{out}", two.([{12, 10}])}
+  {"bitwise_xor_operator", "", "", ab <> "(a ^^^ b) #{out}", two.([{12, 10}])},
+  # Transfers between accounts of a map: a map in a loop, computed keys, a tuple accumulator
+  {"map_transfers_tail_loop", "",
+   ~S'''
+   defp run(0, balances, rejected, _seed), do: {balances, rejected}
+
+   defp run(n, balances, rejected, seed) do
+     seed = next(seed)
+     from = rem(seed, 100)
+     seed = next(seed)
+     to = rem(seed, 100)
+     seed = next(seed)
+     amount = rem(seed, 500)
+     have = Map.get(balances, from, 1000)
+
+     if amount <= have do
+       balances = Map.put(balances, from, have - amount)
+       run(n - 1, Map.put(balances, to, Map.get(balances, to, 1000) + amount), rejected, seed)
+     else
+       run(n - 1, balances, rejected + 1, seed)
+     end
+   end
+
+   defp next(seed), do: rem(seed * 1_103_515_245 + 12_345, 2_147_483_648)
+   ''',
+   a <>
+     ~S'''
+     {balances, rejected} = run(a, %{}, 0, 42)
+     checksum = Enum.reduce(balances, 0, fn {account, balance}, acc -> acc + account * balance end)
+     Bytes.from_u64_le(checksum) <> Bytes.from_u64_le(rejected)
+     ''', u.([0, 50])},
+  {"map_transfers_reduce_tuple", "",
+   ~S'''
+   defp transfer(balances, rejected, seed) do
+     seed = next(seed)
+     from = rem(seed, 100)
+     seed = next(seed)
+     to = rem(seed, 100)
+     seed = next(seed)
+     amount = rem(seed, 500)
+     have = Map.get(balances, from, 1000)
+
+     if amount <= have do
+       balances = Map.put(balances, from, have - amount)
+       {Map.put(balances, to, Map.get(balances, to, 1000) + amount), rejected, seed}
+     else
+       {balances, rejected + 1, seed}
+     end
+   end
+
+   defp next(seed), do: rem(seed * 1_103_515_245 + 12_345, 2_147_483_648)
+   ''',
+   a <>
+     ~S'''
+     {balances, rejected, _} = Enum.reduce(1..a//1, {%{}, 0, 42}, fn _, {b, r, s} -> transfer(b, r, s) end)
+     checksum = Enum.reduce(balances, 0, fn {account, balance}, acc -> acc + account * balance end)
+     Bytes.from_u64_le(checksum) <> Bytes.from_u64_le(rejected)
+     ''', u.([0, 50])},
+  {"map_transfers_tuple_params", "",
+   ~S'''
+   defp transfer({from, to, amount}, {balances, rejected}) do
+     have = Map.get(balances, from, 1000)
+
+     if amount <= have do
+       balances = Map.put(balances, from, have - amount)
+       {Map.put(balances, to, Map.get(balances, to, 1000) + amount), rejected}
+     else
+       {balances, rejected + 1}
+     end
+   end
+   ''',
+   a <>
+     ~S'''
+     transfers = Enum.map(1..a//1, fn i -> {rem(i * 7, 100), rem(i * i * 13, 100), rem(i * i * 31, 500)} end)
+     {balances, rejected} = Enum.reduce(transfers, {%{}, 0}, &transfer/2)
+     checksum = Enum.reduce(balances, 0, fn {account, balance}, acc -> acc + account * balance end)
+     Bytes.from_u64_le(checksum) <> Bytes.from_u64_le(rejected)
+     ''', u.([0, 50])}
 ]

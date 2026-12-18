@@ -226,6 +226,8 @@ defmodule JamixirSDK.Compiler.TypeSystem do
   end
 
   def unify({:list, a}, {:list, b}), do: {:list, unify(a, b)}
+  def unify({:map, k1, v1}, {:map, k2, v2}), do: {:map, unify(k1, k2), unify(v1, v2)}
+  def unify({:set, a}, {:set, b}), do: {:set, unify(a, b)}
 
   def unify({:tuple, l1}, {:tuple, l2}) when length(l1) == length(l2) do
     {:tuple, Enum.zip_with(l1, l2, &unify/2)}

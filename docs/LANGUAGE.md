@@ -371,3 +371,6 @@ SDK (`Storage`, `Host`, `Crypto`, `Bytes`, `Math`, `Codec`) are in [HOST_CALLS.m
 | `strict_equality` | Works | 2 input(s) |
 | `mixed_list` | Never | A list holds one type in the PVM. Use a tuple. |
 | `bitwise_xor_operator` | Works | 1 input(s) |
+| `map_transfers_tail_loop` | Works | 2 input(s) |
+| `map_transfers_reduce_tuple` | Works | 2 input(s) |
+| `map_transfers_tuple_params` | Works | 2 input(s) |

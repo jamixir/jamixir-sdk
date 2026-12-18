@@ -891,6 +891,12 @@ defmodule JamixirSDK.Compiler.RustCodegen do
   defp finalize_type({:result, o, e}, _fb),
     do: {:result, finalize_type(o, :unit), finalize_type(e, :u64)}
 
+  # What Rust writes for an unknown key or value, so that the code converts to it
+  defp finalize_type({:map, k, v}, _fb),
+    do: {:map, finalize_type(k, :u64), finalize_type(v, :u64)}
+
+  defp finalize_type({:set, t}, _fb), do: {:set, finalize_type(t, :u64)}
+
   defp finalize_type(other, _fb), do: other
 
   defp propagate_call_arg_types(sigs, %ModuleIR{} = ir) do
@@ -1043,9 +1049,12 @@ defmodule JamixirSDK.Compiler.RustCodegen do
           Enum.with_index(sig.args, fn t, i -> {"__arg#{i}", t} end)
       end
 
+    # A function whose tail calls loop assigns its parameters
+    mutable = if looping, do: "mut ", else: ""
+
     params_sig =
       Enum.map_join(params_with_names, ", ", fn {pname, ptype} ->
-        "#{pname}: #{TS.rust_type(ptype, ir)}"
+        "#{mutable}#{pname}: #{TS.rust_type(ptype, ir)}"
       end)
 
     ret_rust = TS.rust_type(sig.return, ir)
@@ -1108,13 +1117,8 @@ defmodule JamixirSDK.Compiler.RustCodegen do
           )
       end
 
-    {params_sig, body_code} =
-      if looping do
-        {params_sig |> String.split(", ") |> Enum.map_join(", ", &("mut " <> &1)),
-         "loop {\n    break {\n#{indent(body_code, 8)}\n    };\n}"}
-      else
-        {params_sig, body_code}
-      end
+    body_code =
+      if looping, do: "loop {\n    break {\n#{indent(body_code, 8)}\n    };\n}", else: body_code
 
     """
     fn #{rust_fn_name}(#{params_sig}) -> #{ret_rust} {
@@ -1448,12 +1452,27 @@ defmodule JamixirSDK.Compiler.RustCodegen do
   defp bind_clause_param_vars(args, arg_types, _ir) do
     args
     |> Enum.zip(arg_types)
-    |> Enum.reduce(%{}, fn
-      {{:_, _, _}, _t}, acc -> acc
-      {{name, _, ctx}, t}, acc when is_atom(name) and is_atom(ctx) -> Map.put(acc, name, t)
-      _, acc -> acc
-    end)
+    |> Enum.reduce(%{}, fn {pattern, t}, acc -> bind_pattern_var_types(pattern, t, acc) end)
   end
+
+  # The types of the variables in a parameter's pattern, as far as its type tells them,
+  # so that the return type of `defp f({a, b}, acc)` can be inferred
+  defp bind_pattern_var_types({:_, _, _}, _t, acc), do: acc
+
+  defp bind_pattern_var_types({name, _, ctx}, t, acc) when is_atom(name) and is_atom(ctx),
+    do: Map.put(acc, name, t)
+
+  defp bind_pattern_var_types({:=, _, [left, right]}, t, acc),
+    do: bind_pattern_var_types(right, t, bind_pattern_var_types(left, t, acc))
+
+  defp bind_pattern_var_types({:{}, _, items}, {:tuple, types}, acc)
+       when length(items) == length(types),
+       do: Enum.zip_reduce(items, types, acc, &bind_pattern_var_types/3)
+
+  defp bind_pattern_var_types({a, b}, {:tuple, [ta, tb]}, acc),
+    do: bind_pattern_var_types(b, tb, bind_pattern_var_types(a, ta, acc))
+
+  defp bind_pattern_var_types(_pattern, _t, acc), do: acc
 
   # --- Pipe Desugaring ---
 
@@ -2857,8 +2876,9 @@ defmodule JamixirSDK.Compiler.RustCodegen do
         {:put, [value]} ->
           {v, va, c} = emit_expr(value, %{c | expected: vt})
 
+          # The key and the value are converted to the map's types, so the map keeps them
           {"__m.insert(__k,#{TS.coerce(v, va, vt)}); __m",
-           {:map, TS.unify(kt, ka), if(vt == :any, do: va, else: vt)}, c}
+           {:map, if(kt == :any, do: ka, else: kt), if(vt == :any, do: va, else: vt)}, c}
 
         {:update, [default, {:fn, _, [{:->, _, [[arg], body]}]}]} ->
           {d, dt, c} = emit_expr(default, %{c | expected: vt})
