@@ -3,6 +3,16 @@ defmodule JamixirSDK.Compiler.HostABI do
 
   # GP Appendix B. Keep owned buffers alive across each unsafe call. The byte
   # offsets in fetch(0) select the network's core and authorization queue counts.
+  def lower(:protocol_parameters, 0) do
+    {[], :bytes,
+     """
+     let len = unsafe { api::fetch(core::ptr::null_mut(), 0, 0, 0, 0, 0) };
+     let mut out = vec![0u8; len as usize];
+     unsafe { api::fetch(out.as_mut_ptr(), 0, len, 0, 0, 0) };
+     out
+     """}
+  end
+
   def lower(:compile, 1),
     do: {[:bytes], :u64, "unsafe { api::compile(0, a0.as_ptr(), a0.len() as u64, 0, u64::MAX) }"}
 

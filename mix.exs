@@ -133,7 +133,9 @@ defmodule JamixirSDK.MixProject do
           JamixirSDK.Examples.EscrowService,
           JamixirSDK.Examples.TokenService,
           JamixirSDK.Examples.CounterService,
+          JamixirSDK.Examples.CasesService,
           JamixirSDK.Examples.HashChainService,
+          JamixirSDK.Examples.NestedRefineService,
           JamixirSDK.Examples.AllowListAuthorizer
         ]
       ],

@@ -108,6 +108,15 @@ defmodule JamixirSDK.Host do
   @spec work_item_payload(non_neg_integer()) :: binary() | nil
   def work_item_payload(index) when is_integer(index), do: Simulator.work_item_payload(index)
 
+  @doc """
+  Returns the encoded protocol parameters (`fetch` 0), in any phase.
+
+  A service built with this SDK asks for them when it starts, so a service that runs another in an
+  inner PVM has to pass them on.
+  """
+  @spec protocol_parameters() :: binary()
+  defdelegate protocol_parameters, to: Simulator
+
   @doc "Compiles raw inner PVM code during refinement. Returns a module handle or GP error code."
   defdelegate compile(code), to: Simulator
   @doc "Compiles a slice of a historical preimage for the given service."

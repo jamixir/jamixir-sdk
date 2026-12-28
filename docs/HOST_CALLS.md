@@ -26,6 +26,7 @@ In Polkadot JAM (Gray Paper v0.8.1), PolkaVM programs execute inside a determini
 | Elixir API | GP v0.8.1 Host Call | Returns | What It Does & Why It Is Useful |
 |---|---|---|---|
 | `Host.gas/0` | `gas` (Ω_G) | `u64` | Returns remaining PVM gas. The BEAM simulator exposes its configured allowance. Use JamixirSDK.PVM.run/5 for measured consumption. Useful for bounded loops, graceful early-exit before running out of gas, or metering benchmarks. |
+| `Host.protocol_parameters/0` | `fetch` 0 | `bytes` | The encoded protocol parameters. A service built with this SDK asks for them when it starts, so a service that runs another in an inner PVM has to pass them on. The simulator gives the tiny network's. |
 | `Host.log/2` | `log` (JIP-1) | `:ok` | Emits structured debug logs (`:error`, `:warn`, `:info`, `:debug`, `:trace`) when compiled with `mix jam.build --logging`. Zero cost / stripped in production builds. |
 | `Host.reject/0`, `Host.reject/1` | PVM trap / panic | `no_return()` | Aborts execution immediately. In `is_authorized/1`, rejects the entire WorkPackage before refine runs. In `accumulate/2`, rolls back all state changes since the last `Host.checkpoint/0`. |
 

@@ -1,6 +1,6 @@
 defmodule JamixirSDK.HostCallsTest do
   use ExUnit.Case
-  alias JamixirSDK.{Builder, Parity, Simulator}
+  alias JamixirSDK.{Builder, Host, Parity, Simulator}
 
   defmodule Inner do
     use JamixirSDK.Service
@@ -31,6 +31,17 @@ defmodule JamixirSDK.HostCallsTest do
     def accumulate(_ctx, _items) do
       {status, word} = Host.query(7, :binary.copy(<<3>>, 32), 42)
       Storage.put_raw("foreign", <<status::little-64, word::little-64>>)
+      :ok
+    end
+  end
+
+  defmodule Parameters do
+    use JamixirSDK.Service
+    @impl true
+    def refine(_ctx, _payload), do: Host.protocol_parameters()
+    @impl true
+    def accumulate(_ctx, _items) do
+      Storage.put_raw("parameters", Host.protocol_parameters())
       :ok
     end
   end
@@ -101,7 +112,7 @@ defmodule JamixirSDK.HostCallsTest do
   @tag timeout: 300_000
   test "all eleven GP calls cross the PVM boundary" do
     opts = [work_dir: "_build/jam_host", out_dir: "_build/host_artifacts"]
-    Builder.prepare_workspace([Inner, Governance, Historical], opts)
+    Builder.prepare_workspace([Inner, Governance, Historical, Parameters], opts)
     assert {:ok, build} = Builder.build(Inner, opts)
     # A raw single-instruction trap. The child panics, the caller continues.
     payload = <<0, 0, 1, 0, 1>>
@@ -113,6 +124,11 @@ defmodule JamixirSDK.HostCallsTest do
       {result, _} = Parity.compare!(build, Simulator.new(Inner), :refine, code)
       assert result["outcome"] == "halt"
     end
+
+    assert {:ok, build} = Builder.build(Parameters, opts)
+    Parity.compare!(build, Simulator.new(Parameters), :refine, "")
+    {_, next} = Parity.compare!(build, Simulator.new(Parameters), :accumulate, [])
+    assert next.storage["parameters"] == Host.protocol_parameters()
 
     assert {:ok, build} = Builder.build(Historical, opts)
     data = <<10, payload::binary, 13>>

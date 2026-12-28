@@ -541,6 +541,24 @@ defmodule JamixirSDK.Simulator do
     end)
   end
 
+  # The tiny network's, GP v0.8.1: PARAMS in priv/pvm.py
+  @protocol_parameters for {bits, values} <- [
+                             {64, [10, 1, 100]},
+                             {16, [2]},
+                             {32, [32, 12]},
+                             {64, [10_000_000, 50_000_000, 1_000_000_000, 20_000_000]},
+                             {16, [8, 16, 8, 3]},
+                             {32, [24]},
+                             {16, [8, 6, 80, 4, 128, 5]},
+                             {32, [196_608, 13_791_360, 4_000_000, 3072, 49_152, 128, 3072, 10]}
+                           ],
+                           value <- values,
+                           into: <<>>,
+                           do: <<value::little-size(bits)>>
+
+  @doc false
+  def protocol_parameters, do: @protocol_parameters
+
   @max 0xFFFF_FFFF_FFFF_FFFF
   @who @max - 3
   @huh @max - 8

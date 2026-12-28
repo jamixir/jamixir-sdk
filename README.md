@@ -80,6 +80,8 @@ The end-to-end suite builds all eight examples and compares their outputs and ou
 - [`examples/dao_governance_service.ex`](examples/dao_governance_service.ex) — Weighted voting DAO with quorum, deadlines, and real cross-service treasury `Host.transfer/4`
 - [`examples/escrow_service.ex`](examples/escrow_service.ex) — Signed-arbiter Ed25519 milestone escrow with timeout refunds and `DeferredTransfer` payouts
 - [`examples/hash_chain_service.ex`](examples/hash_chain_service.ex) — GP v0.8.1 `hash_chain` (1000× BLAKE2b-256 + raw storage + yield)
+- [`examples/cases_service.ex`](examples/cases_service.ex) — each outcome of a work item: exports, a panic and an oversize output
+- [`examples/nested_refine_service.ex`](examples/nested_refine_service.ex) — the Refine of another service in an inner PVM
 - [`examples/counter_service.ex`](examples/counter_service.ex) — Stateful counter with `enum` actions, `handle_work_item/2`, and `handle_transfer/2`
 - [`examples/token_service.ex`](examples/token_service.ex) — Fungible token ledger with `schema :account`, `enum :action`, `defp` helpers, `with` chains, and overflow-checked math
 - [`examples/allow_list_authorizer.ex`](examples/allow_list_authorizer.ex) — JAM authorizer using binary pattern matching, `Host.auth_token/0`, `Host.auth_config/0`, and `Host.reject/1`

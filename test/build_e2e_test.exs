@@ -7,11 +7,13 @@ defmodule JamixirSDK.BuildE2ETest do
   alias JamixirSDK.Examples.{
     AllowListAuthorizer,
     AmmPoolService,
+    CasesService,
     CounterService,
     DaoGovernanceService,
     EscrowService,
     HashChainService,
     JamXService,
+    NestedRefineService,
     TokenService
   }
 
@@ -39,7 +41,7 @@ defmodule JamixirSDK.BuildE2ETest do
     assert File.read!(a.jam_path) == File.read!(b.jam_path)
   end
 
-  test "compiles all 8 Elixir example services & authorizers into valid GP v0.8.1 .jam PVM blobs" do
+  test "compiles all 10 Elixir example services & authorizers into valid GP v0.8.1 .jam PVM blobs" do
     modules = [
       {HashChainService, :service, 2},
       {CounterService, :service, 2},
@@ -48,7 +50,9 @@ defmodule JamixirSDK.BuildE2ETest do
       {AmmPoolService, :service, 2},
       {DaoGovernanceService, :service, 2},
       {EscrowService, :service, 2},
-      {JamXService, :service, 2}
+      {JamXService, :service, 2},
+      {CasesService, :service, 2},
+      {NestedRefineService, :service, 2}
     ]
 
     Builder.prepare_workspace(Enum.map(modules, &elem(&1, 0)))
@@ -89,6 +93,13 @@ defmodule JamixirSDK.BuildE2ETest do
       Parity.compare!(build, sim, :authorize, nil)
     end
   end
+
+  # The test host has no `export` and no `historical_lookup`: Jamixir's own tests run the other
+  # cases and the nested Refine.
+  defp compare_example(%{module: CasesService} = build),
+    do: Parity.compare!(build, Simulator.new(CasesService), :refine, <<2, "data">>)
+
+  defp compare_example(%{module: NestedRefineService}), do: :ok
 
   defp compare_example(%{module: mod} = build) do
     sim = Simulator.new(mod)

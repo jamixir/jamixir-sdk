@@ -3678,6 +3678,7 @@ defmodule JamixirSDK.Compiler.RustCodegen do
 
   defp emit_host_call(fun, args, ctx)
        when fun in [
+              :protocol_parameters,
               :compile,
               :machine,
               :peek,
