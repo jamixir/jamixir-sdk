@@ -31,8 +31,7 @@ defmodule JamixirSDK.PVM do
       args: hex(args),
       pc: pc,
       gas: budget,
-      ro: build.inspection.ro_data_bytes,
-      stack: build.inspection.stack_bytes,
+      heap: Tuple.to_list(build.inspection.heap),
       fetch:
         Map.new(
           Map.merge(

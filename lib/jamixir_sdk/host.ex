@@ -117,6 +117,16 @@ defmodule JamixirSDK.Host do
   @spec protocol_parameters() :: binary()
   defdelegate protocol_parameters, to: Simulator
 
+  @doc """
+  Loads a service's code in a new machine, with the memory and registers a program starts with (GP
+  v0.8.1 appendix A.7), at the entry point `pc`: 0 for Refine, 5 for Accumulate.
+
+  Returns the machine's handle and the registers for `invoke/3`. Panics if `blob` is not a program or
+  if `input` is over 16 MiB.
+  """
+  @spec load_program(binary(), binary(), non_neg_integer()) :: {non_neg_integer(), binary()}
+  defdelegate load_program(blob, input, pc), to: Simulator
+
   @doc "Compiles raw inner PVM code during refinement. Returns a module handle or GP error code."
   defdelegate compile(code), to: Simulator
   @doc "Compiles a slice of a historical preimage for the given service."

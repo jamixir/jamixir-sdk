@@ -72,6 +72,17 @@ defmodule JamixirSDK.Compiler.RustCodegen do
     ]
   end
 
+  # priv/native/libjamixir_guest.a
+  @guest_library """
+  mod jamixir_guest {
+      #[link(name = "jamixir_guest", kind = "static")]
+      unsafe extern "C" {
+          pub fn jamixir_natural(x: u64, out: *mut u8) -> usize;
+          pub fn jamixir_program(blob: *const u8, size: usize, input: *const u8, input_size: usize, out: *mut u64) -> u32;
+      }
+  }
+  """
+
   @doc """
   Generates the full Rust `src/lib.rs` source string from `ir`.
 
@@ -92,11 +103,12 @@ defmodule JamixirSDK.Compiler.RustCodegen do
       emit_functions(ir, fn_sigs, gp)
     ]
 
-    sections
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.join("\n\n")
-    |> Kernel.<>("\n")
+    source = sections |> Enum.reject(&(&1 == "")) |> Enum.join("\n\n")
+    if guest_library?(source), do: source <> "\n\n" <> @guest_library, else: source <> "\n"
   end
+
+  @doc false
+  def guest_library?(source), do: source =~ "crate::jamixir_guest::"
 
   # --- Header & Crate Preamble ---
 
@@ -3679,6 +3691,7 @@ defmodule JamixirSDK.Compiler.RustCodegen do
   defp emit_host_call(fun, args, ctx)
        when fun in [
               :protocol_parameters,
+              :load_program,
               :compile,
               :machine,
               :peek,
@@ -3870,6 +3883,13 @@ defmodule JamixirSDK.Compiler.RustCodegen do
 
     {"__jam_rt::decode_val::<#{rt}>(#{TS.as_slice(bc, bt)})",
      {:result, t, {:enum, :decode_error}}, ctx1}
+  end
+
+  defp emit_codec_call(:encode_natural, [x], ctx) do
+    {xc, xt, ctx1} = emit_expr(x, %{ctx | expected: :u64})
+
+    {"{ let mut out = vec![0u8; 9]; let size = unsafe { crate::jamixir_guest::jamixir_natural(#{TS.coerce(xc, xt, :u64)}, out.as_mut_ptr()) }; out.truncate(size); out }",
+     :bytes, ctx1}
   end
 
   # --- Enum Module Calls ---

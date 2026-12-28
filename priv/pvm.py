@@ -191,8 +191,7 @@ class Host:
         self.snapshot = self.state()
         self.fetch = {int(k): bytes.fromhex(v) for k, v in req["fetch"].items()}
         self.fetch[0] = PARAMS
-        self.heap = 32 + 16 * ((req["ro"] + 65535) // 65536)
-        self.limit = 2**20 - 48 - 4096 - 16 * ((req["stack"] + 65535) // 65536)
+        self.heap, self.limit = req["heap"]
         while pvm.pvm_check_access(vm, self.heap * 4096, 4096, 3) == 0:
             self.heap += 1
 

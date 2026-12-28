@@ -13,6 +13,26 @@ defmodule JamixirSDK.Compiler.HostABI do
      """}
   end
 
+  # The library says what goes where: priv/native/README.md
+  def lower(:load_program, 3) do
+    {[:bytes, :bytes, :u64], {:tuple, [:u64, :bytes]},
+     """
+     let mut words = [0u64; 39];
+     assert_eq!(unsafe { crate::jamixir_guest::jamixir_program(a0.as_ptr(), a0.len(), a1.as_ptr(), a1.len(), words.as_mut_ptr()) }, 0, "not a program");
+     let (offset, size) = (words[0] as usize, words[1]);
+     let machine = unsafe { api::machine(api::compile(0, a0[offset..].as_ptr(), size, 0, u64::MAX), a2) };
+     for region in words[15..].chunks(6) {
+         let (page, pages) = (region[0], region[1]);
+         let from = if region[5] == 1 { &a1 } else { &a0 };
+         let data = &from[region[2] as usize..][..region[3] as usize];
+         assert_eq!(unsafe { api::pages(machine, page, pages, 2) }, 0);
+         assert_eq!(unsafe { api::poke(machine, data.as_ptr(), page * 4096, data.len() as u64) }, 0);
+         if region[4] == 0 { assert_eq!(unsafe { api::pages(machine, page, pages, 3) }, 0); }
+     }
+     (machine, words[2..15].iter().flat_map(|r| r.to_le_bytes()).collect::<Vec<u8>>())
+     """}
+  end
+
   def lower(:compile, 1),
     do: {[:bytes], :u64, "unsafe { api::compile(0, a0.as_ptr(), a0.len() as u64, 0, u64::MAX) }"}
 

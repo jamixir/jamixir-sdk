@@ -597,6 +597,20 @@ defmodule JamixirSDK.Simulator do
   end
 
   @doc false
+  def load_program(blob, input, pc) do
+    {:ok, {code, registers, regions}} = JamixirSDK.Native.start(blob, input)
+    machine = machine(compile(code), pc)
+
+    for {page, pages, data, writable?} <- regions do
+      0 = pages(machine, page, pages, 2)
+      0 = poke(machine, page * 4096, data)
+      unless writable?, do: 0 = pages(machine, page, pages, 3)
+    end
+
+    {machine, for(register <- registers, into: <<>>, do: <<register::little-64>>)}
+  end
+
+  @doc false
   def query(hash, len), do: query(@max, hash, len)
   @doc false
   def query(service, <<_::256>> = hash, len) do

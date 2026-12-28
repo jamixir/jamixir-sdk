@@ -1,6 +1,6 @@
 defmodule JamixirSDK.HostCallsTest do
   use ExUnit.Case
-  alias JamixirSDK.{Builder, Host, Parity, Simulator}
+  alias JamixirSDK.{Builder, Bytes, Crypto, Host, Parity, Simulator, StandardBlob}
 
   defmodule Inner do
     use JamixirSDK.Service
@@ -33,6 +33,29 @@ defmodule JamixirSDK.HostCallsTest do
       Storage.put_raw("foreign", <<status::little-64, word::little-64>>)
       :ok
     end
+  end
+
+  defmodule Loader do
+    use JamixirSDK.Service
+    @impl true
+    def refine(_ctx, blob) do
+      {vm, registers} = Host.load_program(blob, "input", 0)
+      {a, read_only} = Host.peek(vm, 0x10000, 4096)
+      {b, read_write} = Host.peek(vm, 0x30000, 3 * 4096)
+      {c, stack} = Host.peek(vm, 0xFEFE0000 - 2 * 4096, 2 * 4096)
+      {d, input} = Host.peek(vm, 0xFEFF0000, 4096)
+      e = Host.poke(vm, 0x10000, "x")
+      f = Host.poke(vm, 0xFEFF0000, "x")
+
+      <<a::little-64, b::little-64, c::little-64, d::little-64, e::little-64, f::little-64>> <>
+        Codec.encode_natural(16_384) <>
+        registers <>
+        Crypto.blake2b_256(read_only <> read_write <> stack <> input) <>
+        Host.invoke(vm, 1000, registers)
+    end
+
+    @impl true
+    def accumulate(_ctx, _items), do: :ok
   end
 
   defmodule Parameters do
@@ -108,11 +131,13 @@ defmodule JamixirSDK.HostCallsTest do
     end
   end
 
+  @oob 0xFFFF_FFFF_FFFF_FFFD
+
   @tag :e2e
   @tag timeout: 300_000
   test "all eleven GP calls cross the PVM boundary" do
     opts = [work_dir: "_build/jam_host", out_dir: "_build/host_artifacts"]
-    Builder.prepare_workspace([Inner, Governance, Historical, Parameters], opts)
+    Builder.prepare_workspace([Inner, Loader, Governance, Historical, Parameters], opts)
     assert {:ok, build} = Builder.build(Inner, opts)
     # A raw single-instruction trap. The child panics, the caller continues.
     payload = <<0, 0, 1, 0, 1>>
@@ -124,6 +149,30 @@ defmodule JamixirSDK.HostCallsTest do
       {result, _} = Parity.compare!(build, Simulator.new(Inner), :refine, code)
       assert result["outcome"] == "halt"
     end
+
+    assert {:ok, build} = Builder.build(Loader, opts)
+    blob = StandardBlob.new("read only", "read write", 2, 4097, payload)
+    {result, _} = Parity.compare!(build, Simulator.new(Loader), :refine, blob)
+
+    registers =
+      for r <- [0xFFFF0000, 0xFEFE0000, 0, 0, 0, 0, 0, 0xFEFF0000, 5, 0, 0, 0, 0],
+          into: <<>>,
+          do: <<r::little-64>>
+
+    memory =
+      for {data, pages} <- [{"read only", 1}, {"read write", 3}, {"", 2}, {"input", 1}],
+          into: <<>>,
+          do: Bytes.pad_right(data, pages * 4096)
+
+    # both pokes give OOB, and the program panics
+    head =
+      <<0::256, @oob::little-64, @oob::little-64, 0xC0, 0, 0x40>> <>
+        registers <> Crypto.blake2b_256(memory) <> <<1::little-64>>
+
+    assert String.starts_with?(result["output"], Base.encode16(head, case: :lower))
+
+    {result, _} = Parity.compare!(build, Simulator.new(Loader), :refine, blob <> <<0>>)
+    assert result["outcome"] == "panic"
 
     assert {:ok, build} = Builder.build(Parameters, opts)
     Parity.compare!(build, Simulator.new(Parameters), :refine, "")

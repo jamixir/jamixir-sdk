@@ -16,7 +16,7 @@ defmodule JamixirSDK.Codec do
   - User-defined `enum` tagged unions (`u8` variant discriminant + variant fields)
   """
 
-  import Bitwise
+  alias JamixirSDK.Native
 
   @type type_spec ::
           :u8
@@ -54,77 +54,18 @@ defmodule JamixirSDK.Codec do
   Matches `jam-codec::Compact` byte-for-byte.
   """
   @spec encode_natural(non_neg_integer()) :: binary()
-  def encode_natural(x) when is_integer(x) and x >= 0 and x < 0x1_0000_0000_0000_0000 do
-    l = compact_extra_bytes(x)
-
-    if l == 8 do
-      <<0xFF, x::little-unsigned-64>>
-    else
-      prefix = bor(band(bnot(bsr(0xFF, l)), 0xFF), bsr(x, 8 * l))
-      tail_bits = 8 * l
-      tail = band(x, bsl(1, tail_bits) - 1)
-      <<prefix::8, tail::little-unsigned-size(tail_bits)>>
-    end
-  end
+  def encode_natural(x) when is_integer(x) and x >= 0 and x < 0x1_0000_0000_0000_0000,
+    do: Native.encode_natural(x)
 
   @doc """
   Decodes a GP general natural integer from the start of `binary`, returning `{:ok, value, rest}`
   or `{:error, reason}`. Enforces canonical encoding matching `jam-codec 0.1.2`.
   """
   @spec decode_natural(binary()) :: {:ok, non_neg_integer(), binary()} | {:error, atom()}
-  def decode_natural(<<prefix::8, rest::binary>>) do
-    l = leading_ones(prefix)
-
-    if byte_size(rest) < l do
-      {:error, :unexpected_eof}
-    else
-      tail_bits = 8 * l
-      <<tail::little-unsigned-size(^tail_bits), remaining::binary>> = rest
-
-      high =
-        if l == 8 do
-          0
-        else
-          bsl(band(prefix, bsr(0x7F, l)), tail_bits)
-        end
-
-      x = bor(tail, high)
-
-      if compact_extra_bytes(x) != l do
-        {:error, :non_canonical_natural}
-      else
-        {:ok, x, remaining}
-      end
-    end
+  def decode_natural(binary) do
+    with {:ok, {x, size}} <- Native.decode_natural(binary),
+         do: {:ok, x, binary_part(binary, size, byte_size(binary) - size)}
   end
-
-  def decode_natural(<<>>), do: {:error, :unexpected_eof}
-
-  defp compact_extra_bytes(x) do
-    cond do
-      x < bsl(1, 7) -> 0
-      x < bsl(1, 14) -> 1
-      x < bsl(1, 21) -> 2
-      x < bsl(1, 28) -> 3
-      x < bsl(1, 35) -> 4
-      x < bsl(1, 42) -> 5
-      x < bsl(1, 49) -> 6
-      x < bsl(1, 56) -> 7
-      true -> 8
-    end
-  end
-
-  defp leading_ones(byte), do: do_leading_ones(byte, 0)
-
-  defp do_leading_ones(byte, acc) when acc < 8 do
-    if band(byte, bsl(1, 7 - acc)) != 0 do
-      do_leading_ones(byte, acc + 1)
-    else
-      acc
-    end
-  end
-
-  defp do_leading_ones(_byte, acc), do: acc
 
   # --- Generic Typed Encode / Decode ---
 

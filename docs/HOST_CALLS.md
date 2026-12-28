@@ -74,8 +74,12 @@ shared library. Ordinary BEAM-only simulations do not need that library.
 | 11 | `Host.peek(vm, address, length)` | Returns `{status, bytes}`. The bytes are empty on error. |
 | 12 | `Host.poke(vm, address, data)` | Writes a binary to writable memory and returns the status. |
 | 13 | `Host.pages(vm, page, count, mode)` | Sets permissions on 4096-byte pages starting at page 16 or higher. Modes 0, 1 and 2 zero the pages and give no access, read access and read/write access respectively. Modes 3 and 4 retain existing data with read and read/write access. |
+| | `Host.load_program(blob, input, pc)` | Does calls 9, 10, 12 and 13 for the code of a service: a machine with the memory a program starts with. Returns `{vm, registers}`, the registers ready for `Host.invoke/3`. |
 | 14 | `Host.invoke(vm, gas, registers)` | Accepts 13 little-endian u64 registers. Returns a 128-byte binary containing a reason, argument, remaining gas and the 13 updated registers, all little-endian u64. |
 | 15 | `Host.expunge(mode, handle)` | Mode 0 destroys a machine and returns its PC. Mode 1 removes a module and returns status 0. |
+
+`Codec.encode_natural(x)` gives the Gray Paper's variable-size encoding of a `u64`, which the
+input of an entry point uses for its numbers and sizes.
 
 Invocation reasons are 0 for halt, 1 for panic, 2 for a page fault, 3 for a host
 call and 4 for out of gas. The argument contains the fault address or host index,
