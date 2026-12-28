@@ -61,6 +61,7 @@ defmodule JamixirSDK.Compiler.Validator do
                               ])
 
   @refine_only_host_calls MapSet.new([
+                            :load_program,
                             :compile,
                             :machine,
                             :peek,

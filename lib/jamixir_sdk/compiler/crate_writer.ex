@@ -47,6 +47,7 @@ defmodule JamixirSDK.Compiler.CrateWriter do
     if File.exists?(seed) and not File.exists?(lock), do: File.cp!(seed, lock)
     write_if_changed!(manifest_path, cargo_toml)
     write_if_changed!(lib_rs_path, rust_source)
+    link_guest_library(Path.join(crate_dir, "build.rs"), rust_source)
     write_if_changed!(workspace_manifest, render_workspace_toml())
 
     {:ok,
@@ -57,6 +58,22 @@ defmodule JamixirSDK.Compiler.CrateWriter do
        lib_rs_path: lib_rs_path,
        rust_source: rust_source
      }}
+  end
+
+  # Only the services that call the library are linked with it
+  defp link_guest_library(build_rs, rust_source) do
+    if RustCodegen.guest_library?(rust_source) do
+      dir = :jamixir_sdk |> :code.priv_dir() |> Path.join("native")
+
+      write_if_changed!(build_rs, """
+      fn main() {
+          println!("cargo:rustc-link-search=native={}", #{inspect(dir)});
+          println!("cargo:rerun-if-changed={}", #{inspect(Path.join(dir, "libjamixir_guest.a"))});
+      }
+      """)
+    else
+      File.rm(build_rs)
+    end
   end
 
   defp render_workspace_toml do

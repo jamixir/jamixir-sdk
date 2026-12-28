@@ -62,7 +62,7 @@ mix jam.inspect priv/jam/my_service.jam
   - Rejects non-deterministic/BEAM-only constructs (`spawn`, `IO`, `File`, floats, `receive`, `try`) with clear `JamixirSDK.CompileError` diagnostics and hints.
   - Enforces JAM execution phase rules (e.g., calling `Storage.put` or `Host.transfer` inside `refine/2`, or `Host.export` inside `accumulate/2`, fails at Elixir compile time!).
 - **Wire-Exact BEAM Simulator (`JamixirSDK.Simulator` + `JamixirSDK.Test`)**
-  - Pure-Elixir GP Appendix C codec (`JamixirSDK.Codec`, 100% wire-compatible with `jam-codec 0.1.2`).
+  - GP Appendix C codec (`JamixirSDK.Codec`, 100% wire-compatible with `jam-codec 0.1.2`).
   - Pure-Elixir RFC 7693 BLAKE2b-256 (`JamixirSDK.Crypto`, matching `blake2b_simd`).
   - Full `refine`, `accumulate`, `submit` (end-to-end refine→accumulate), `send_transfer`, and `authorize` simulation in ExUnit.
 - **Official Parity Rust SDK Backend (`GP v0.8.1`)**
@@ -100,6 +100,7 @@ The end-to-end suite builds all eight examples and compares their outputs and ou
 
 ## Requirements
 
+- Linux x86-64 or macOS arm64: the Gray Paper rules in [`priv/native`](priv/native/README.md) are compiled for these
 - Elixir `~> 1.17` and Erlang/OTP 27 or later (required for `:json`)
 - Rust 1.97.1 with `rust-src` (`rustup toolchain install 1.97.1 --profile minimal --component rust-src`)
 
